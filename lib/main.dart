@@ -21,6 +21,7 @@ import 'package:vybe/services/collaborative_playlist_service.dart';
 import 'package:vybe/services/data_manager.dart';
 import 'package:vybe/services/followed_artists_service.dart';
 import 'package:vybe/services/home_feed_service.dart';
+import 'package:vybe/services/installation_stats_service.dart';
 import 'package:vybe/services/io_service.dart';
 import 'package:vybe/services/listen_together_service.dart';
 import 'package:vybe/services/listening_stats_service.dart';
@@ -72,6 +73,16 @@ class Vybe extends StatefulWidget {
 }
 
 class _VybeState extends State<Vybe> with WidgetsBindingObserver {
+  Future<void> _checkInstallationStatistics() async {
+    if (!mounted ||
+        !kReleaseMode ||
+        isFdroidBuild ||
+        !isAndroidPlatform ||
+        offlineMode.value)
+      return;
+    await InstallationStatsService.instance.sync();
+  }
+
   void changeSettings({
     ThemeMode? newThemeMode,
     Locale? newLocale,
@@ -106,6 +117,9 @@ class _VybeState extends State<Vybe> with WidgetsBindingObserver {
     super.initState();
 
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkInstallationStatistics());
+    });
 
     if (isMobilePlatform) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -192,6 +206,7 @@ class _VybeState extends State<Vybe> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_checkInstallationStatistics());
       unawaited(LocalSyncService.instance.syncOnResume());
       if (kReleaseMode && !offlineMode.value && !isFdroidBuild) {
         unawaited(fetchAnnouncementOnly());
@@ -230,6 +245,7 @@ class _VybeState extends State<Vybe> with WidgetsBindingObserver {
   }
 
   void _onOfflineModeChanged() {
+    if (!offlineMode.value) unawaited(_checkInstallationStatistics());
     // Force rebuild when offline mode changes
     setState(() {});
   }

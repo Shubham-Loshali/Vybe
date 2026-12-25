@@ -12,6 +12,11 @@ import 'package:vybe/services/playlists_manager.dart';
 /// Replace these with each release.
 const whatsNewHighlights = <(IconData, String, String)>[
   (
+    FluentIcons.shield_24_regular,
+    'Optional installation statistics',
+    'Choose whether to share a random install ID and activity time. Turn it off and request deletion in Settings.',
+  ),
+  (
     FluentIcons.flash_24_filled,
     'Instant playback',
     'Songs start the moment you tap them.',

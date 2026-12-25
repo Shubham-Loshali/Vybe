@@ -23,8 +23,10 @@ import 'package:vybe/utilities/account_name.dart';
 import 'package:vybe/utilities/app_utils.dart';
 import 'package:vybe/utilities/flutter_toast.dart';
 import 'package:vybe/utilities/listening_stats_utils.dart';
+import 'package:vybe/utilities/platform_utils.dart';
 import 'package:vybe/widgets/auth_dialog.dart';
 import 'package:vybe/widgets/home_playlist_grid.dart';
+import 'package:vybe/widgets/installation_stats_settings_section.dart';
 import 'package:vybe/widgets/listening_recap_card.dart';
 import 'package:vybe/widgets/mini_player_bottom_space.dart';
 import 'package:vybe/widgets/playlist_artwork.dart';
@@ -69,7 +71,7 @@ class _HomePageState extends State<HomePage> {
     _followed.addListener(_refreshFeed);
     CloudSyncService.instance.currentUser.addListener(_onAuthChanged);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       if (CloudSyncService.instance.isFirebaseConfigured &&
           CloudSyncService.instance.currentUser.value == null) {
@@ -79,10 +81,16 @@ class _HomePageState extends State<HomePage> {
         }
       }
       if (CloudSyncService.instance.currentUser.value == null) {
-        AuthDialog.show(context);
+        await AuthDialog.show(context);
       } else {
         // Not on top of the sign-in dialog: it waits for a signed-in open.
-        unawaited(showWhatsNewIfUpdated(context));
+        await showWhatsNewIfUpdated(context);
+      }
+      if (mounted &&
+          !isFdroidBuild &&
+          isAndroidPlatform &&
+          !offlineMode.value) {
+        await showInstallationStatsConsent(context);
       }
     });
   }

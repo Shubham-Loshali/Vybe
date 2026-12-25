@@ -1,0 +1,19 @@
+name = "vybe-install-stats"
+main = "worker.mjs"
+compatibility_date = "2026-11-12"
+workers_dev = true
+
+# Set the database_id returned by: npx wrangler d1 create vybe-install-stats
+[[d1_databases]]
+binding = "DB"
+database_name = "vybe-install-stats"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[ratelimits]]
+name = "EVENT_LIMIT"
+namespace_id = "20261226"
+simple = { limit = 60, period = 60 }
+
+[observability]
+enabled = false

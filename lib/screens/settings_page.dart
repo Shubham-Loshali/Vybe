@@ -26,6 +26,7 @@ import 'package:vybe/utilities/platform_utils.dart';
 import 'package:vybe/widgets/cloud_sync_settings_section.dart';
 import 'package:vybe/widgets/confirmation_dialog.dart';
 import 'package:vybe/widgets/custom_bar.dart';
+import 'package:vybe/widgets/installation_stats_settings_section.dart';
 import 'package:vybe/widgets/mini_player_bottom_space.dart';
 import 'package:vybe/widgets/section_header.dart';
 
@@ -47,6 +48,8 @@ class SettingsPage extends StatelessWidget {
           inactivatedColor,
         ),
         if (!offlineMode.value) _buildOnlineFeaturesSection(context),
+        if (!isFdroidBuild && isAndroidPlatform)
+          const InstallationStatsSettingsSection(),
         const CloudSyncSettingsSection(),
         const LocalSyncSettingsSection(),
         const SizedBox(height: 20),
@@ -410,8 +413,8 @@ class SettingsPage extends StatelessWidget {
           'Restore Offline Downloads',
           FluentIcons.arrow_download_24_regular,
           onTap: () async {
-            final count =
-                await OfflineBackupService.instance.restoreOfflineBackup();
+            final count = await OfflineBackupService.instance
+                .restoreOfflineBackup();
             if (context.mounted) {
               showToast(
                 context,
@@ -569,7 +572,11 @@ class SettingsPage extends StatelessWidget {
                   onTap: () {
                     Navigator.of(dialogContext).pop();
                     audioQualitySetting.value = opt.key;
-                    addOrUpdateData<String>('settings', 'audioQuality', opt.key);
+                    addOrUpdateData<String>(
+                      'settings',
+                      'audioQuality',
+                      opt.key,
+                    );
                     showToast(context, context.l10n!.audioQualityMsg);
                   },
                 ),

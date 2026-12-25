@@ -1,6 +1,12 @@
 name: Build and release Android updates
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a public release after the signed builds pass
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
 permissions:
@@ -73,6 +79,7 @@ jobs:
           path: release/*
           if-no-files-found: error
   publish:
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -93,6 +100,10 @@ jobs:
           tag="v$version"
           test -s release/Vybe.apk
           test -s release/Vybe-companion.apk
-          printf 'Android update %s. Use Vybe.apk for com.vybe.music, or Vybe-companion.apk for com.vybe.music.updated. Keep the installed app to preserve its data.\n' "$version" > release-notes.txt
+          if test -f "release-notes/$tag.md"; then
+            cp "release-notes/$tag.md" release-notes.txt
+          else
+            printf 'Android update %s. Use Vybe.apk for com.vybe.music, or Vybe-companion.apk for com.vybe.music.updated. Keep the installed app to preserve its data.\n' "$version" > release-notes.txt
+          fi
           gh release create "$tag" release/* --draft --title "Vybe $version" --notes-file release-notes.txt --target "$GITHUB_SHA"
           gh release edit "$tag" --draft=false --latest
