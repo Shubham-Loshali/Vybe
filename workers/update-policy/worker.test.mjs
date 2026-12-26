@@ -24,7 +24,7 @@ const companionPath = new URL(policy.companion_url).pathname;
 test('downloads unchanged companion bytes with filename Vybe.apk', async (t) => {
   const bytes = new Uint8Array([80, 75, 3, 4, 42]);
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(url, 'https://github.com/Shubham-Loshali/Vybe/releases/download/v10.6.9/Vybe-companion.apk');
+    assert.equal(url, 'https://github.com/Shubham-Loshali/Vybe/releases/download/v10.6.10/Vybe-companion.apk');
     assert.equal(options.method, 'GET');
     return new Response(bytes, { headers: { 'Content-Length': String(bytes.length) } });
   });
