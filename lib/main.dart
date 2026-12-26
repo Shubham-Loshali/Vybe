@@ -19,6 +19,7 @@ import 'package:vybe/services/audio_service.dart';
 import 'package:vybe/services/cloud_sync_service.dart';
 import 'package:vybe/services/collaborative_playlist_service.dart';
 import 'package:vybe/services/data_manager.dart';
+import 'package:vybe/services/feedback_prompts.dart';
 import 'package:vybe/services/followed_artists_service.dart';
 import 'package:vybe/services/home_feed_service.dart';
 import 'package:vybe/services/installation_stats_service.dart';
@@ -420,6 +421,14 @@ Future<void> initialisation() async {
       Hive.openBox('userNoBackup'),
       Hive.openBox('cache'),
     ]);
+
+    try {
+      await FeedbackPrompts.instance.noteVersion(
+        Hive.box('settings').get('lastInstalledAppVersion')?.toString(),
+      );
+    } catch (_) {
+      // A reminder must never block playback or account initialization.
+    }
 
     // Nothing else removes cache entries nobody asks for again.
     unawaited(cleanupOldCacheEntries());

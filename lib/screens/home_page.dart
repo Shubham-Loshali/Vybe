@@ -25,6 +25,7 @@ import 'package:vybe/utilities/flutter_toast.dart';
 import 'package:vybe/utilities/listening_stats_utils.dart';
 import 'package:vybe/utilities/platform_utils.dart';
 import 'package:vybe/widgets/auth_dialog.dart';
+import 'package:vybe/widgets/feedback_corner.dart';
 import 'package:vybe/widgets/home_playlist_grid.dart';
 import 'package:vybe/widgets/installation_stats_settings_section.dart';
 import 'package:vybe/widgets/listening_recap_card.dart';
@@ -305,6 +306,7 @@ class _HomePageState extends State<HomePage> {
             padding: commonSingleChildScrollViewPadding,
             children: [
               if (_filter != 2) _buildQuickAccessGrid(),
+              if (_filter == 0) const FeedbackHomeCard(),
               _buildJumpBackIn(),
               if (loading)
                 Padding(

@@ -48,6 +48,10 @@ void main() {
     await open(tester);
     expect(find.text("What's new in Vybe"), findsOneWidget);
     expect(
+      find.textContaining('Settings → Feedback', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
       find.textContaining(whatsNewHighlights.first.$2, findRichText: true),
       findsOneWidget,
     );

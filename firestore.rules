@@ -2,6 +2,28 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // The team reviews submissions in the Firebase console. App clients
+    // cannot read or edit any report, including their own.
+    match /appFeedback/{reportId} {
+      allow create: if request.auth != null
+                    && request.auth.token.email_verified == true
+                    && reportId.matches('[a-zA-Z0-9]{20}')
+                    && request.resource.data.keys().hasOnly(
+                         ['kind', 'area', 'message', 'version', 'createdAt'])
+                    && request.resource.data.createdAt == request.time
+                    && request.resource.data.version is string
+                    && request.resource.data.version.matches('[0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5}')
+                    && request.resource.data.message is string
+                    && request.resource.data.message.size() <= 1000
+                    && (request.resource.data.kind == 'praise'
+                        || request.resource.data.message.matches('(?s).*[^\\s].*'))
+                    && ((request.resource.data.kind == 'problem'
+                         && request.resource.data.area in ['playback', 'bluetooth', 'downloads', 'search', 'other'])
+                        || (request.resource.data.kind in ['idea', 'praise']
+                            && request.resource.data.area == null));
+      allow read, update, delete: if false;
+    }
+
     // 1. User Cloud Sync (Backup & Settings)
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;

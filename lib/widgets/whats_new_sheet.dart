@@ -128,6 +128,12 @@ class WhatsNewOverlay extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 16),
+                        _Highlight(
+                          icon: Icons.forum_outlined,
+                          title: '${l10n.settings} → ${l10n.feedbackTitle}',
+                          description: l10n.feedbackDescription,
+                          color: colorScheme.primary,
+                        ),
                         for (final (icon, title, description)
                             in whatsNewHighlights)
                           _Highlight(

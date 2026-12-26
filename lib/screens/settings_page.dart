@@ -26,6 +26,7 @@ import 'package:vybe/utilities/platform_utils.dart';
 import 'package:vybe/widgets/cloud_sync_settings_section.dart';
 import 'package:vybe/widgets/confirmation_dialog.dart';
 import 'package:vybe/widgets/custom_bar.dart';
+import 'package:vybe/widgets/feedback_corner.dart';
 import 'package:vybe/widgets/installation_stats_settings_section.dart';
 import 'package:vybe/widgets/mini_player_bottom_space.dart';
 import 'package:vybe/widgets/section_header.dart';
@@ -47,6 +48,7 @@ class SettingsPage extends StatelessWidget {
           activatedColor,
           inactivatedColor,
         ),
+        const FeedbackSettingsSection(),
         if (!offlineMode.value) _buildOnlineFeaturesSection(context),
         if (!isFdroidBuild && isAndroidPlatform)
           const InstallationStatsSettingsSection(),
