@@ -1,8 +1,13 @@
+import stats from '../install-stats/worker.mjs';
+export { InstallationStore } from '../install-stats/worker.mjs';
 import policy from './check.json' with { type: 'json' };
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === '/v1/stats' || pathname === '/v1/installations') {
+      return stats.fetch(request, env);
+    }
     const download = pathname.match(/^\/download\/(v\d+\.\d+\.\d+)\/companion\/Vybe\.apk$/);
     if (download) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {

@@ -1,7 +1,23 @@
-# The repository root deploys only the app update service.
+# The repository root deploys the app update service and opt-in stats.
 # The optional Spotify exporter has its own configuration in workers/spotify-exporter.
 name = "vybe"
 main = "workers/update-policy/worker.mjs"
 compatibility_date = "2026-11-12"
 workers_dev = true
 previews = {}
+
+[[durable_objects.bindings]]
+name = "INSTALL_STATS"
+class_name = "InstallationStore"
+
+[[migrations]]
+tag = "vybe-install-v1"
+new_sqlite_classes = ["InstallationStore"]
+
+[[ratelimits]]
+name = "EVENT_LIMIT"
+namespace_id = "20261226"
+simple = { limit = 600, period = 60 }
+
+[observability]
+enabled = false

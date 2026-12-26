@@ -1,20 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
-import worker from './worker.mjs';
+import worker, { InstallationStore } from '../update-policy/worker.mjs';
 
 const tokenA = 'a'.repeat(64);
 const tokenB = 'b'.repeat(64);
 function environment() {
   const sql = new DatabaseSync(':memory:');
-  sql.exec(readFileSync(new URL('./migrations/0001_installations.sql', import.meta.url), 'utf8'));
+  const store = new InstallationStore({ storage: {
+    sql: { exec(query, ...args) {
+      const rows = sql.prepare(query).all(...args);
+      return { toArray: () => rows };
+    } },
+    transactionSync(fn) {
+      sql.exec('BEGIN');
+      try { fn(); sql.exec('COMMIT'); } catch (e) { sql.exec('ROLLBACK'); throw e; }
+    },
+  } });
   return {
     sql,
-    DB: { prepare(query) { return { bind(...args) { return {
-      async first() { return sql.prepare(query).get(...args); },
-      async run() { sql.prepare(query).run(...args); return { success: true }; },
-    }; }, async first() { return sql.prepare(query).get(); } }; } },
+    INSTALL_STATS: { idFromName: name => name, get: () => ({
+      fetch: (url, options) => store.fetch(new Request(url, options)),
+    }) },
     EVENT_LIMIT: { async limit() { return { success: true }; } },
   };
 }
@@ -35,7 +42,7 @@ test('repeated heartbeats count once, separate installations count separately, a
     assert.equal(counts.activeInstallations, 2);
     const rows = env.sql.prepare('SELECT * FROM installations').all();
     assert.ok(rows.every((row) => row.id_hash !== tokenA && row.id_hash !== tokenB));
-    assert.deepEqual(Object.keys(rows[0]).sort(), ['first_seen', 'id_hash', 'last_seen']);
+    assert.deepEqual(Object.keys(rows[0]).sort(), ['first_seen', 'id_hash', 'last_seen', 'version']);
   } finally { env.sql.close(); }
 });
 
@@ -90,7 +97,47 @@ test('does not expose individual records, accepts only the website origin, and f
     assert.equal((await worker.fetch(crossOrigin, env)).status, 403);
     assert.equal((await worker.fetch(new Request('https://stats.test/v1/installations'), env)).status, 405);
     assert.equal((await worker.fetch(new Request('https://stats.test/v1/stats'), {})).status, 503);
-    env.DB.prepare = () => { throw new Error('storage failed'); };
+    env.INSTALL_STATS.get = () => { throw new Error('storage failed'); };
     assert.equal((await worker.fetch(event(), env)).status, 503);
+  } finally { env.sql.close(); }
+});
+
+const report = (version, installType) => ({ consentVersion: 2, version, installType });
+
+test('upgrades move activity once and preserve distinct arrivals, opt-out erases both', async () => {
+  const env = environment();
+  try {
+    const send = (token, ...args) => worker.fetch(event(token, report(...args)), env);
+    await send(tokenA, '10.6.9', 'fresh');
+    await send(tokenA, '10.6.10', 'update');
+    await send(tokenA, '10.6.10', 'update');
+    await send(tokenA, '10.6.9', 'fresh');
+    await worker.fetch(event(tokenA), env);
+    await send(tokenB, '10.6.10', 'fresh');
+    assert.deepEqual((await stats(env)).versions, [
+      { version: '10.6.10', freshInstalls: 1, upgrades: 1, activeInstallations: 2, unknown: 0 },
+      { version: '10.6.9', freshInstalls: 1, upgrades: 0, activeInstallations: 0, unknown: 0 },
+    ]);
+    await worker.fetch(remove(tokenA), env);
+    assert.deepEqual((await stats(env)).versions, [
+      { version: '10.6.10', freshInstalls: 1, upgrades: 0, activeInstallations: 1, unknown: 0 },
+    ]);
+  } finally { env.sql.close(); }
+});
+
+test('legacy clients stay unversioned until an upgrade. Invalid reports never count', async () => {
+  const env = environment();
+  try {
+    for (const payload of [report('10.6', 'fresh'), report('10.6.9', 'other'),
+      { ...report('10.6.9', 'fresh'), email: 'private' }]) {
+      assert.equal((await worker.fetch(event(tokenA, payload), env)).status, 400);
+    }
+    await worker.fetch(event(), env);
+    assert.equal((await stats(env)).versions[0].version, null);
+    await worker.fetch(event(tokenA, report('10.6.10', 'unknown')), env);
+    await worker.fetch(event(tokenB, report('10.6.10', 'unknown')), env);
+    assert.deepEqual((await stats(env)).versions, [
+      { version: '10.6.10', freshInstalls: 0, upgrades: 1, activeInstallations: 2, unknown: 1 },
+    ]);
   } finally { env.sql.close(); }
 });
