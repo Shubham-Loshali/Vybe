@@ -220,6 +220,9 @@ class _VybeState extends State<Vybe> with WidgetsBindingObserver {
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      if (state == AppLifecycleState.paused) {
+        unawaited(audioHandler.savePlaybackPosition());
+      }
       listeningStatsService.recordListeningSessionProgress(
         wasPlaying: audioHandler.audioPlayer.playing,
       );
@@ -238,7 +241,9 @@ class _VybeState extends State<Vybe> with WidgetsBindingObserver {
       showIncomingPairingDialog,
     );
     unawaited(LocalSyncService.instance.dispose());
-    Hive.close();
+    // The Android media service can still be reading the queue after the
+    // activity goes away. Its boxes belong to the shared Flutter engine.
+    if (!isMobilePlatform) unawaited(Hive.close());
     unawaited(sharingIntentSubscription?.cancel());
     unawaited(appLinksSubscription?.cancel());
     super.dispose();
@@ -469,6 +474,9 @@ Future<void> initialisation() async {
           androidShowNotificationBadge: true,
           androidResumeOnClick: false,
           androidStopForegroundOnPause: false,
+          // Decode smaller lock-screen artwork during long listening sessions.
+          artDownscaleWidth: 512,
+          artDownscaleHeight: 512,
           // Handed to Android Auto on the browsable root. Without the search
           // flag the car never offers a search box, and without the content
           // style keys it falls back to an undifferentiated list of everything.

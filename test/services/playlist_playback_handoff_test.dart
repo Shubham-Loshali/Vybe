@@ -43,7 +43,7 @@ void main() {
   });
 
   test(
-    'Android task removal stops the loaded player and media service state',
+    'Task removal keeps playing and buffering, but releases a paused session',
     () async {
       final manifest = await File('android/app/src/main/AndroidManifest.xml')
           .readAsString();
@@ -74,6 +74,21 @@ void main() {
       expect(await started, url);
       expect(platform.audibleSource, url);
       await audio.onTaskRemoved();
+      expect(platform.audibleSource, url);
+      expect(audio.playbackState.value.playing, isTrue);
+      final player = platform.players.values.singleWhere(
+        (player) => player._loadedSource == url,
+      );
+      player.publish(ProcessingStateMessage.buffering);
+      await audio.playbackState
+          .firstWhere((s) => s.processingState == AudioProcessingState.buffering)
+          .timeout(const Duration(seconds: 2));
+      await audio.onTaskRemoved();
+      expect(platform.audibleSource, url);
+      expect(audio.playbackState.value.playing, isTrue);
+
+      await audio.pause();
+      await audio.onTaskRemoved();
       expect(platform.audibleSource, isNull);
       expect(audio.playbackState.value.playing, isFalse);
       expect(
@@ -82,6 +97,90 @@ void main() {
       );
     },
   );
+
+  test('Sleep timer still stops playback after task removal', () async {
+    final originalPlatform = JustAudioPlatform.instance;
+    final platform = _PlaybackPlatform();
+    JustAudioPlatform.instance = platform;
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    final audio = VybeAudioHandler();
+    addTearDown(() async {
+      await audio.stop();
+      await audio.audioPlayer.dispose();
+      JustAudioPlatform.instance = originalPlatform;
+      debugDefaultTargetPlatformOverride = null;
+    });
+    const id = 'sleep-timer-track';
+    const url = 'https://example.com/sleep-timer-track.m4a';
+    await addOrUpdateData(
+      'cache',
+      'song_${id}_${audioQualitySetting.value}_url',
+      url,
+    );
+    final started = platform.started.first;
+    await audio.playResumableSong({'ytid': id, 'title': 'Sleep timer'});
+    expect(await started, url);
+    await audio.setSleepTimerEndOfSong();
+    await audio.onTaskRemoved();
+    expect(platform.audibleSource, url);
+    final stopped = audio.playbackState.firstWhere(
+      (state) => state.processingState == AudioProcessingState.idle,
+    );
+    platform.players.values.single.publish(ProcessingStateMessage.completed);
+    await stopped.timeout(const Duration(seconds: 2));
+    expect(audio.sleepTimerExpired, isTrue);
+    expect(audio.playbackState.value.controls, isEmpty);
+    expect(sleepTimerNotifier.value, isNull);
+  });
+
+  test('An interrupted song resumes only after pressing Play', () async {
+    final originalPlatform = JustAudioPlatform.instance;
+    final platform = _PlaybackPlatform();
+    JustAudioPlatform.instance = platform;
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    final previousHistory = userRecentlyPlayed.value;
+    final first = VybeAudioHandler();
+    final restarted = VybeAudioHandler();
+    addTearDown(() async {
+      await first.stop();
+      await restarted.stop();
+      await first.audioPlayer.dispose();
+      await restarted.audioPlayer.dispose();
+      userRecentlyPlayed.value = previousHistory;
+      JustAudioPlatform.instance = originalPlatform;
+      debugDefaultTargetPlatformOverride = null;
+    });
+    const id = 'cold-start-track';
+    const url = 'https://example.com/cold-start-track.m4a';
+    await addOrUpdateData(
+      'cache',
+      'song_${id}_${audioQualitySetting.value}_url',
+      url,
+    );
+    final started = platform.started.first;
+    await first.playResumableSong({'ytid': id, 'title': 'Cold start'});
+    expect(await started, url);
+    await first.pause();
+    const position = Duration(seconds: 47);
+    platform.players.values
+        .singleWhere((player) => player._loadedSource == url)
+        .publish(ProcessingStateMessage.ready, position: position);
+    await first.audioPlayer.playbackEventStream
+        .firstWhere((event) => event.updatePosition == position)
+        .timeout(const Duration(seconds: 2));
+    await first.savePlaybackPosition();
+
+    restarted.restoreLastPlayed();
+    expect(restarted.mediaItem.value?.extras?['ytid'], id);
+    expect(restarted.playbackState.value.playing, isFalse);
+    expect(platform.audibleSource, isNull);
+    final resumed = platform.started.first;
+    await restarted.play();
+    expect(await resumed.timeout(const Duration(seconds: 2)), url);
+    expect(platform.initialPosition, position);
+    await restarted.stop();
+    expect(Hive.box('userNoBackup').get('lastPlaybackPosition'), isNull);
+  });
 
   test(
     'System media Stop dismisses a paused track and allows in-app resume',
@@ -508,6 +607,12 @@ void main() {
         expect(await requested, sources.last);
         expect(platform.audibleSource, isNull);
         expect(audio.mediaItem.value?.title, 'Track 1');
+        await audio.onTaskRemoved();
+        expect(audio.playbackState.value.playing, isTrue);
+        expect(
+          audio.playbackState.value.processingState,
+          AudioProcessingState.loading,
+        );
         await audio.play();
         expect(platform.audibleSource, isNull);
 
@@ -534,6 +639,7 @@ class _PlaybackPlatform extends JustAudioPlatform {
   Completer<void>? pauseGate;
   bool failNextPause = false;
   String? audibleSource;
+  Duration? initialPosition;
   final players = <String, _PlatformPlayer>{};
 
   @override
@@ -571,6 +677,7 @@ class _PlatformPlayer extends AudioPlayerPlatform {
     final playlist =
         request.audioSourceMessage as ConcatenatingAudioSourceMessage;
     final source = (playlist.children.single as UriAudioSourceMessage).uri;
+    platform.initialPosition = request.initialPosition;
     platform._loading.add(source);
     await platform.loadGate?.future;
     _loadedSource = source;
@@ -579,13 +686,16 @@ class _PlatformPlayer extends AudioPlayerPlatform {
     return LoadResponse(duration: const Duration(minutes: 3));
   }
 
-  void publish(ProcessingStateMessage state) {
+  void publish(
+    ProcessingStateMessage state, {
+    Duration position = Duration.zero,
+  }) {
     const duration = Duration(minutes: 3);
     events.add(
       PlaybackEventMessage(
         processingState: state,
         updateTime: DateTime.now(),
-        updatePosition: Duration.zero,
+        updatePosition: position,
         bufferedPosition: duration,
         duration: duration,
         icyMetadata: null,

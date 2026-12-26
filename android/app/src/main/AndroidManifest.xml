@@ -125,7 +125,7 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
-        <!-- Let AudioService deliver onTaskRemoved so the Dart player can stop. -->
+        <!-- Let the audio handler decide whether playback should outlive the UI task. -->
         <service android:name="com.ryanheise.audioservice.AudioService"
             android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="false"

@@ -1,6 +1,8 @@
 package com.ryanheise.audioservice;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -34,6 +36,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import io.flutter.embedding.android.FlutterActivity;
@@ -500,6 +503,8 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
                         }
                         audioHandlerInterface.invokePendingMethods();
                     }
+                    Context app = context.getApplicationContext();
+                    audioHandlerInterface.mediaUpdates.execute(() -> logPreviousExit(app));
                     if (mediaController != null) {
                         result.success(mapOf());
                     } else {
@@ -514,11 +519,32 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
         }
     }
 
+    // Keep diagnostics local and avoid collecting track titles or crash traces.
+    private static void logPreviousExit(Context app) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        try {
+            ActivityManager manager = app.getSystemService(ActivityManager.class);
+            if (manager == null) return;
+            String name = app.getPackageName();
+            for (ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(name, 0, 5)) {
+                if (!name.equals(exit.getProcessName())) continue;
+                android.util.Log.i("VybePlayback", "Previous process exit at " + exit.getTimestamp()
+                        + " reason=" + exit.getReason() + " status=" + exit.getStatus());
+                break;
+            }
+        } catch (RuntimeException e) {
+            android.util.Log.w("VybePlayback", "Previous process exit unavailable");
+        }
+    }
+
     private static class AudioHandlerInterface implements MethodCallHandler, AudioService.ServiceListener {
         private static final int SILENCE_SAMPLE_RATE = 44100;
         public BinaryMessenger messenger;
         public MethodChannel channel;
         private AudioTrack silenceAudioTrack;
+        // Serialize queue and artwork updates for this handler. A new executor
+        // per update can leave many threads alive during long playlists.
+        private final ExecutorService mediaUpdates = Executors.newSingleThreadExecutor();
         private final Handler handler = new Handler(Looper.getMainLooper());
         private List<MethodInvocation> methodInvocationQueue = new LinkedList<MethodInvocation>();
 
@@ -835,7 +861,7 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
                 Map<?, ?> args = (Map<?, ?>)call.arguments;
                 switch (call.method) {
                 case "setMediaItem": {
-                    Executors.newSingleThreadExecutor().execute(() -> {
+                    mediaUpdates.execute(() -> {
                         try {
                             Map<?, ?> rawMediaItem = (Map<?, ?>)args.get("mediaItem");
                             MediaMetadataCompat mediaMetadata = createMediaMetadata(rawMediaItem);
@@ -850,7 +876,7 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
                     break;
                 }
                 case "setQueue": {
-                    Executors.newSingleThreadExecutor().execute(() -> {
+                    mediaUpdates.execute(() -> {
                         try {
                             @SuppressWarnings("unchecked") List<Map<?, ?>> rawQueue = (List<Map<?, ?>>) args.get("queue");
                             List<MediaSessionCompat.QueueItem> queue = raw2queue(rawQueue);
@@ -1016,6 +1042,7 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
         }
 
         private void destroy() {
+            mediaUpdates.shutdownNow();
             if (silenceAudioTrack != null)
                 silenceAudioTrack.release();
         }

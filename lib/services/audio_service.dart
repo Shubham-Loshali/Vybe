@@ -188,6 +188,10 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   bool _pendingPlaybackStateUpdate = false;
   bool _pendingForcedPlaybackStateUpdate = false;
   bool _mediaSessionStopped = false;
+  static const _positionKey = 'lastPlaybackPosition';
+  Duration? _lastSavedPosition;
+  String? _restoredEntryId;
+  Duration? _restoredPosition;
   int _songTransitionCounter = 0;
   Future<void>? _pausingForTrackChange;
   bool _queuePlayWhenReady = true;
@@ -289,8 +293,14 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   bool get hasNext =>
       _hasCurrentQueueIndex && _currentQueueIndex < _queueList.length - 1;
 
-  bool get shouldContinuePlayback =>
-      _currentLoadingIndex >= 0 ? _queuePlayWhenReady : audioPlayer.playing;
+  bool get shouldContinuePlayback {
+    if (_mediaSessionStopped) return false;
+    if (_currentLoadingIndex >= 0) return _queuePlayWhenReady;
+    if (!audioPlayer.playing) return false;
+    return _completionEventPending ||
+        (audioPlayer.processingState != ProcessingState.idle &&
+            audioPlayer.processingState != ProcessingState.completed);
+  }
 
   bool get hasPrevious => _currentQueueIndex > 0 || _historyList.isNotEmpty;
 
@@ -417,11 +427,19 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           },
         );
 
-    // Crossfade scheduler. Returns immediately while crossfade is off.
+    // Share the existing position subscription with the recovery checkpoint.
     _fromActive((player) => player.positionStream)
         .throttleTime(const Duration(milliseconds: 250))
         .listen(
-          _onCrossfadePositionTick,
+          (position) {
+            _onCrossfadePositionTick(position);
+            if (audioPlayer.playing &&
+                (position - (_lastSavedPosition ?? Duration.zero)).abs() >=
+                    const Duration(seconds: 15)) {
+              _lastSavedPosition = position;
+              unawaited(savePlaybackPosition());
+            }
+          },
           onError: (error, stackTrace) {
             _logStreamError('Crossfade position error', error, stackTrace);
           },
@@ -976,6 +994,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           sleepTimerNotifier.value = null;
           return;
         }
+        unawaited(_clearPlaybackPosition());
 
         listeningStatsService.finishListeningSession(
           countCurrentTick: true,
@@ -1829,6 +1848,63 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     return null;
   }
 
+  // This checkpoint stays on the device. Only the matching history entry
+  // can resume it, so replaying a song from search still starts at zero.
+  Future<void> savePlaybackPosition() async {
+    if (_mediaSessionStopped ||
+        _syncSessionActive ||
+        audioPlayer.processingState != ProcessingState.ready ||
+        !isCurrentSongLoaded ||
+        _currentPlayerSourceIsClipped() ||
+        currentSong?['isLive'] == true ||
+        userRecentlyPlayed.value.isEmpty) {
+      return;
+    }
+    final recent = userRecentlyPlayed.value.first;
+    final id = songYtid(_queueList[_currentQueueIndex]);
+    if (recent is! Map || id == null || songYtid(recent) != id) return;
+    final playedAt = recent['lastPlayed'];
+    final position = audioPlayer.position;
+    final duration = audioPlayer.duration;
+    if (playedAt is! DateTime || duration == null) return;
+    _lastSavedPosition = position;
+    try {
+      final box = Hive.box('userNoBackup');
+      if (position < const Duration(seconds: 2) ||
+          duration - position < const Duration(seconds: 5)) {
+        if (box.containsKey(_positionKey)) await box.delete(_positionKey);
+        return;
+      }
+      await box.put(_positionKey, {
+        'ytid': id,
+        'playedAt': playedAt.millisecondsSinceEpoch,
+        'positionMs': position.inMilliseconds,
+      });
+    } catch (e, stackTrace) {
+      logger.log(
+        'Could not save playback position',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> _clearPlaybackPosition() async {
+    _restoredEntryId = null;
+    _restoredPosition = null;
+    _lastSavedPosition = null;
+    try {
+      final box = Hive.box('userNoBackup');
+      if (box.containsKey(_positionKey)) await box.delete(_positionKey);
+    } catch (e, stackTrace) {
+      logger.log(
+        'Could not clear playback position',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   /// Puts the last played song back in the mini player at startup, paused,
   /// like Spotify. No audio is loaded until play is pressed, which then
   /// plays this song.
@@ -1841,7 +1917,21 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _queueList.add(_queueEntryIds.createSong(song));
       _currentQueueIndex = 0;
       _updateQueueMediaItems(publishCurrentItem: false);
-      mediaItem.add(_getMediaItemForQueue(_queueList.first));
+      final item = _getMediaItemForQueue(_queueList.first);
+      mediaItem.add(item);
+      final saved = Hive.box('userNoBackup').get(_positionKey);
+      final playedAt = song['lastPlayed'];
+      if (saved is Map &&
+          saved['ytid'] == songYtid(song) &&
+          playedAt is DateTime &&
+          saved['playedAt'] == playedAt.millisecondsSinceEpoch &&
+          song['isLive'] != true) {
+        final ms = saved['positionMs'];
+        if (ms is int && ms > 0) {
+          _restoredEntryId = item.id;
+          _restoredPosition = Duration(milliseconds: ms);
+        }
+      }
       playbackState.add(
         // Idle: shows the song without a media notification.
         PlaybackState(controls: _controls(false), queueIndex: 0),
@@ -2008,6 +2098,13 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   @override
   Future<void> onTaskRemoved() async {
+    // Android may discard the UI task while the media service is still in
+    // use. Keep active playback and a pending track handoff alive. A paused
+    // player, including a load paused by the user, can release the service.
+    if (shouldContinuePlayback) {
+      unawaited(savePlaybackPosition());
+      return;
+    }
     try {
       await stop();
       if (isMobilePlatform) {
@@ -2036,6 +2133,12 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _emitSyncEvent('play');
     try {
       if (audioPlayer.audioSource == null) {
+        if (_restoredEntryId != null &&
+            _restoredEntryId == mediaItem.valueOrNull?.id &&
+            _hasCurrentQueueIndex) {
+          await _playFromQueue(_currentQueueIndex);
+          return;
+        }
         final recentSong = latestResumableSong();
         if (recentSong != null) {
           await playResumableSong(recentSong);
@@ -2083,6 +2186,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         wasPlaying: audioPlayer.playing,
       );
       unawaited(listeningStatsService.flush());
+      unawaited(savePlaybackPosition());
       await audioPlayer.pause();
     } catch (e, stackTrace) {
       logger.log('Error in pause()', error: e, stackTrace: stackTrace);
@@ -2107,8 +2211,8 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _mediaSessionStopped = true;
     _songTransitionCounter++;
     _resetPreloadingState();
-    // A guest stopping playback (notification, sleep timer, swiping the app
-    // away) leaves the session.
+    unawaited(_clearPlaybackPosition());
+    // A guest stopping playback leaves the session.
     final onFollowerStopped = _onRemoteFollowerStopped;
     if (onFollowerStopped != null) {
       _onRemoteFollowerStopped = null;
@@ -2492,8 +2596,14 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       final wasPlayingBeforeSwap = audioPlayer.playing;
 
       final player = audioPlayer;
+      final canResume =
+          mediaId != null &&
+          mediaId == _restoredEntryId &&
+          audioSource is UriAudioSource &&
+          !_syncSessionActive;
+      final resumePosition = canResume ? _restoredPosition : null;
       final loadedDuration = await player
-          .setAudioSource(audioSource)
+          .setAudioSource(audioSource, initialPosition: resumePosition)
           .timeout(_songTransitionTimeout);
 
       // The newer transition owns both players once this load is superseded.
@@ -2510,6 +2620,9 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         mediaId == null ? loadedTag : loadedTag.copyWith(id: mediaId),
       );
 
+      _restoredEntryId = null;
+      _restoredPosition = null;
+      _lastSavedPosition = null;
       final resolvedDuration = loadedDuration ?? audioPlayer.duration;
       if (resolvedDuration != null && _playerSourceMatchesCurrentSong()) {
         _updateCurrentMediaItemWithDuration(
@@ -3581,6 +3694,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
     _songTransitionCounter++;
     _lastError = null;
+    _lastSavedPosition = null;
     _currentQueueIndex = target.index;
     mediaItem.add(_getMediaItemForQueue(_queueList[target.index]));
 
