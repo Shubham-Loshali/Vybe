@@ -422,6 +422,18 @@ Future<void> initialisation() async {
       Hive.openBox('cache'),
     ]);
 
+    if (kReleaseMode && !isFdroidBuild && isAndroidPlatform) {
+      try {
+        final settings = Hive.box('settings');
+        await InstallationStatsService.instance.noteVersion(
+          settings.get('lastInstalledAppVersion')?.toString(),
+          firstLaunch: settings.get(_openingPlayedKey) != true,
+        );
+      } catch (_) {
+        // Optional statistics must never prevent startup.
+      }
+    }
+
     try {
       await FeedbackPrompts.instance.noteVersion(
         Hive.box('settings').get('lastInstalledAppVersion')?.toString(),

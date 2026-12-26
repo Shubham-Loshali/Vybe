@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:vybe/constants/version.dart';
 import 'package:vybe/services/installation_stats_service.dart';
 
 void main() {
@@ -33,7 +34,10 @@ void main() {
       isOffline: () => offline,
       client: MockClient((request) async {
         requests.add(request);
-        return http.Response('{}', responseCode);
+        return http.Response(
+          request.method == 'POST' ? '{"recorded":true}' : '{"deleted":true}',
+          responseCode,
+        );
       }),
     );
   });
@@ -59,13 +63,94 @@ void main() {
     final token = store.get(InstallationStatsService.tokenKey) as String;
     expect(token, matches(RegExp(r'^[a-f0-9]{64}$')));
     expect(requests.single.headers['Authorization'], 'Bearer $token');
-    expect(jsonDecode(requests.single.body), {'consentVersion': 1});
+    expect(jsonDecode(requests.single.body), {
+      'consentVersion': 2,
+      'version': appVersion,
+      'installType': 'unknown',
+    });
     await Future.wait([service.sync(), service.sync()]);
     expect(requests, hasLength(1));
     now = now.add(const Duration(hours: 24));
     await service.sync();
     expect(requests, hasLength(2));
     expect(store.get(InstallationStatsService.tokenKey), token);
+  });
+
+  test('first install survives offline starts and repeat launches', () async {
+    offline = true;
+    await service.noteVersion(null, firstLaunch: true);
+    await service.setEnabled(true);
+    expect(requests, isEmpty);
+    expect(store.get(InstallationStatsService.tokenKey), isNull);
+    await service.noteVersion(appVersion, firstLaunch: false);
+    offline = false;
+    await service.sync();
+    expect(jsonDecode(requests.single.body)['installType'], 'fresh');
+  });
+
+  test(
+    'old permission pauses until reconsent and an upgrade is sent immediately',
+    () async {
+      final token = 'a' * 64;
+      await store.putAll({
+        InstallationStatsService.legacyConsentKey: true,
+        InstallationStatsService.tokenKey: token,
+        InstallationStatsService.lastSentKey: now.toIso8601String(),
+      });
+      await service.noteVersion('10.6.9', firstLaunch: false);
+      await service.sync();
+      expect(service.consent, isNull);
+      expect(service.hasLegacyRecord, isTrue);
+      expect(service.deletionPending, isFalse);
+      expect(requests, isEmpty);
+      await service.setEnabled(true);
+      expect(requests.single.headers['Authorization'], 'Bearer $token');
+      expect(jsonDecode(requests.single.body), {
+        'consentVersion': 2,
+        'version': appVersion,
+        'installType': 'update',
+      });
+    },
+  );
+
+  test(
+    'refusals stay off and declining expanded consent deletes v1 data',
+    () async {
+      await store.put(InstallationStatsService.legacyConsentKey, false);
+      expect(service.consent, isFalse);
+      await service.sync();
+      expect(requests, isEmpty);
+      await store.put(InstallationStatsService.legacyConsentKey, true);
+      await store.put(InstallationStatsService.tokenKey, 'a' * 64);
+      await service.setEnabled(false);
+      expect(requests.single.method, 'DELETE');
+      expect(store.get(InstallationStatsService.tokenKey), isNull);
+    },
+  );
+
+  test('a future version bypasses daily throttle with same token', () async {
+    await service.noteVersion(null, firstLaunch: true);
+    await service.setEnabled(true);
+    final newer = InstallationStatsService(
+      store: store,
+      allowed: true,
+      now: () => now,
+      version: '11.0.0',
+      client: MockClient((request) async {
+        requests.add(request);
+        return http.Response('{"recorded":true}', 200);
+      }),
+    );
+    await newer.noteVersion(null, firstLaunch: false);
+    await newer.sync();
+    await newer.sync();
+    expect(requests, hasLength(2));
+    expect(
+      requests.first.headers['Authorization'],
+      requests.last.headers['Authorization'],
+    );
+    expect(jsonDecode(requests.last.body)['installType'], 'update');
+    newer.dispose();
   });
 
   test('offline opt-out stops collection immediately and retries server deletion after reconnecting', () async {
@@ -135,7 +220,10 @@ void main() {
           started.complete();
           await finish.future;
         }
-        return http.Response('{}', 200);
+        return http.Response(
+          request.method == 'POST' ? '{"recorded":true}' : '{"deleted":true}',
+          200,
+        );
       }),
     );
     final enabling = racing.setEnabled(true);

@@ -19,9 +19,10 @@ Future<void> showInstallationStatsConsent(BuildContext context) async {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Help us show installation and 30-day activity totals on vybe.top. '
-              'If you allow this, Vybe sends a random installation ID when you open the app, at most once a day. '
-              'The server stores a hash of that ID and first/last activity times. '
+              'Help us count fresh installs, updates and 30-day activity by version on vybe.top. '
+              'Vybe sends a random installation ID, app version and install type when you open or return to the app. '
+              'This happens once per version, then at most once a day. '
+              'The server keeps a hash of the ID, activity times and install type for each version. '
               'No name, email, hardware ID, songs, or listening history is sent. '
               'Network providers still process your IP address to deliver requests. '
               'You can turn this off and request deletion in Settings. '
@@ -71,9 +72,9 @@ class _InstallationStatsSettingsSectionState
         builder: (dialogContext) => AlertDialog(
           title: const Text('Enable installation statistics?'),
           content: const Text(
-            'Send a random installation ID and activity time, at most once a day, '
-            'to count installations and 30-day activity on vybe.top. No account details or listening history. '
-            'The server retains a hash and first/last activity times until you turn this off and deletion succeeds.',
+            'Share a random installation ID, version and install type to show 30-day activity and updates on vybe.top. '
+            'Reports run once per version, then at most daily. No account details or listening history. '
+            'The server retains a hash, activity times and version history until you turn this off and deletion succeeds.',
           ),
           actions: [
             TextButton(
@@ -115,14 +116,21 @@ class _InstallationStatsSettingsSectionState
                 ? 'Disabled in development builds.'
                 : service.deletionPending
                 ? 'Off. Record deletion pending; reconnect and reopen the app to retry.'
+                : service.consent == null && service.hasLegacyRecord
+                ? 'Sharing paused. Choose whether to share version data or delete the previous record.'
                 : service.enabled
-                ? 'Sharing a random install ID and daily activity time. Turn off to delete the server record.'
+                ? 'Sharing version, install type and activity with a random ID. Turn off to delete records.'
                 : 'Optional. Off until you choose to share. No name, email, or listening history.',
             trailing: Switch(
               value: service.enabled,
               onChanged: _busy || !service.allowed ? null : _change,
             ),
           ),
+          if (service.hasLegacyRecord)
+            TextButton(
+              onPressed: _busy ? null : () => _change(false),
+              child: const Text('Delete previous record'),
+            ),
           if (service.deletionPending)
             TextButton(
               onPressed: _busy
