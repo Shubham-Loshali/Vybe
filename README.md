@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Shubham-Loshali/Vybe/releases/tag/v10.6.8">
-    <img src="https://img.shields.io/badge/⬇%20DOWNLOAD%20VYBE%20FOR%20ANDROID-GET%20V10.6.8-16C75B?style=for-the-badge&logo=android&logoColor=white&labelColor=111111" alt="Download Vybe" />
+  <a href="https://github.com/Shubham-Loshali/Vybe/releases/latest">
+    <img src="https://img.shields.io/badge/⬇%20DOWNLOAD%20VYBE%20FOR%20ANDROID-LATEST%20APK-16C75B?style=for-the-badge&logo=android&logoColor=white&labelColor=111111" alt="Download Vybe" />
   </a>
 </p>
 
@@ -30,7 +30,7 @@
   <img src="https://img.shields.io/badge/Platform-Android-brightgreen?style=flat-square&logo=android" alt="Platform: Android" />
   <img src="https://img.shields.io/badge/Built%20With-Flutter-blue?style=flat-square&logo=flutter" alt="Built With Flutter" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-orange?style=flat-square" alt="License: GPL-3.0" />
-  <img src="https://img.shields.io/badge/Version-10.6.8-purple?style=flat-square" alt="Version 10.6.8" />
+  <img src="https://img.shields.io/badge/Version-10.6.9-purple?style=flat-square" alt="Version 10.6.9" />
 </p>
 
 ---
@@ -77,7 +77,11 @@ It also does a bunch of other stuff, which is below.
 
 ### 🔄 Sync between your own devices
 - **Move playlists, favourites, and your library** between phones over the same Wi-Fi. No cloud needed.
-- **Prefer cloud sync?** It's optional and runs on *your own* Firebase project, so your data stays in your account and not mine.
+- **Prefer cloud sync?** Sign in to use optional Firebase sync.
+
+### Feedback
+- Go to **Settings → Feedback** to report playback problems or suggest improvements. You can turn off Home reminders there.
+- Sending a report requires a verified account. Your message, category, issue area, app version and submission time go to the Vybe team. Leave out personal details.
 
 ### 🎨 Looks
 - **Material You design** with dynamic colors on supported phones
@@ -88,7 +92,7 @@ It also does a bunch of other stuff, which is below.
 
 ## 📲 Getting it
 
-1. **Grab the APK** from the [latest release](https://github.com/Shubham-Loshali/Vybe/releases/tag/v10.6.8).
+1. **Grab the APK** from the [latest release](https://github.com/Shubham-Loshali/Vybe/releases/latest).
 2. **Open it on your phone.** Android will ask you to allow installs from your browser or file manager, which is normal for apps outside the Play Store.
 3. **Done.** Go listen to something.
 

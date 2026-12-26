@@ -17,10 +17,7 @@ class FeedbackSettingsSection extends StatelessWidget {
     final prompts = FeedbackPrompts.instance;
     return Column(
       children: [
-        SectionHeader(
-          title: strings.feedbackTitle,
-          icon: Icons.forum_outlined,
-        ),
+        SectionHeader(title: strings.feedbackTitle, icon: Icons.forum_outlined),
         CustomBar(
           strings.feedbackShare,
           Icons.chat_bubble_outline,
@@ -84,7 +81,7 @@ class _FeedbackHomeCardState extends State<FeedbackHomeCard> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // GoRouter keeps inactive tabs mounted. Wait until Home is actually active.
-    final active = TickerMode.of(context);
+    final active = TickerMode.valuesOf(context).enabled;
     if (active && !_homeActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _check());
     }
@@ -141,16 +138,20 @@ class _FeedbackHomeCardState extends State<FeedbackHomeCard> {
                         _prompts.updated
                             ? strings.feedbackUpdateQuestion
                             : strings.feedbackQuestion,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: colors.onSecondaryContainer,
-                          fontWeight: FontWeight.bold,
-                        ),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: colors.onSecondaryContainer,
+                              fontWeight: FontWeight.bold,
+                            ),
                       ),
                     ),
                     IconButton(
                       tooltip: strings.feedbackDismiss,
                       onPressed: _prompts.dismiss,
-                      icon: Icon(Icons.close, color: colors.onSecondaryContainer),
+                      icon: Icon(
+                        Icons.close,
+                        color: colors.onSecondaryContainer,
+                      ),
                     ),
                   ],
                 ),
@@ -200,7 +201,8 @@ class FeedbackSheet extends StatefulWidget {
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => FeedbackSheet(initialKind: initialKind, send: sender.send),
+      builder: (_) =>
+          FeedbackSheet(initialKind: initialKind, send: sender.send),
     );
   }
 

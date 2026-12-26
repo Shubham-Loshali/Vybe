@@ -27,10 +27,16 @@ void main() {
   ) async {
     final pending = Completer<FeedbackResult>();
     final reports = <FeedbackReport>[];
-    await tester.pumpWidget(uiApp(FeedbackSheet(send: (report) {
-      reports.add(report);
-      return pending.future;
-    })));
+    await tester.pumpWidget(
+      uiApp(
+        FeedbackSheet(
+          send: (report) {
+            reports.add(report);
+            return pending.future;
+          },
+        ),
+      ),
+    );
     final send = find.widgetWithText(FilledButton, 'Send feedback');
     expect(tester.widget<FilledButton>(send).onPressed, isNull);
     await tester.tap(find.text('Bluetooth or headphones'));
@@ -61,9 +67,8 @@ void main() {
       uiApp(
         FeedbackSheet(
           initialKind: FeedbackKind.idea,
-          send: (_) async => ++count == 1
-              ? FeedbackResult.offline
-              : FeedbackResult.sent,
+          send: (_) async =>
+              ++count == 1 ? FeedbackResult.offline : FeedbackResult.sent,
         ),
         scale: 1.35,
       ),
@@ -86,14 +91,18 @@ void main() {
 
   testWidgets('All good needs explicit submission', (tester) async {
     var count = 0;
-    await tester.pumpWidget(uiApp(FeedbackSheet(
-      initialKind: FeedbackKind.praise,
-      send: (report) async {
-        count++;
-        expect(report.area, isNull);
-        return FeedbackResult.sent;
-      },
-    )));
+    await tester.pumpWidget(
+      uiApp(
+        FeedbackSheet(
+          initialKind: FeedbackKind.praise,
+          send: (report) async {
+            count++;
+            expect(report.area, isNull);
+            return FeedbackResult.sent;
+          },
+        ),
+      ),
+    );
     expect(count, 0);
     final send = find.widgetWithText(FilledButton, 'Send feedback');
     await tester.ensureVisible(send);

@@ -12,11 +12,7 @@ enum FeedbackArea { playback, bluetooth, downloads, search, other }
 enum FeedbackResult { sent, offline, signIn, unavailable, unconfirmed }
 
 class FeedbackReport {
-  const FeedbackReport({
-    required this.kind,
-    required this.message,
-    this.area,
-  });
+  const FeedbackReport({required this.kind, required this.message, this.area});
 
   static const limit = 1000;
   final FeedbackKind kind;

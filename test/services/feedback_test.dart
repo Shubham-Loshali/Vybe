@@ -19,24 +19,27 @@ void main() {
   });
   tearDown(() async => store.close());
 
-  test('fresh installs wait seven days and an ignored card stays quiet', () async {
-    final service = prompts('1.0.0');
-    await service.noteVersion(null);
-    now = now.add(const Duration(days: 6));
-    await service.visitHome();
-    expect(service.visible, isFalse);
-    now = now.add(const Duration(days: 1));
-    await service.visitHome();
-    expect(service.visible, isTrue);
-    expect(service.updated, isFalse);
-    final reopened = prompts('1.0.0');
-    await reopened.noteVersion('1.0.0');
-    await reopened.visitHome();
-    expect(reopened.visible, isFalse);
-    now = now.add(const Duration(days: 30));
-    await reopened.visitHome();
-    expect(reopened.visible, isTrue);
-  });
+  test(
+    'fresh installs wait seven days and an ignored card stays quiet',
+    () async {
+      final service = prompts('1.0.0');
+      await service.noteVersion(null);
+      now = now.add(const Duration(days: 6));
+      await service.visitHome();
+      expect(service.visible, isFalse);
+      now = now.add(const Duration(days: 1));
+      await service.visitHome();
+      expect(service.visible, isTrue);
+      expect(service.updated, isFalse);
+      final reopened = prompts('1.0.0');
+      await reopened.noteVersion('1.0.0');
+      await reopened.visitHome();
+      expect(reopened.visible, isFalse);
+      now = now.add(const Duration(days: 30));
+      await reopened.visitHome();
+      expect(reopened.visible, isTrue);
+    },
+  );
 
   test('upgrade waits a day, another update respects the cooldown', () async {
     final first = prompts('1.0.1');
@@ -87,9 +90,10 @@ void main() {
     );
     expect(report.valid, isTrue);
     final data = report.toDocument();
-    expect(data.keys, unorderedEquals([
-      'kind', 'area', 'message', 'version', 'createdAt',
-    ]));
+    expect(
+      data.keys,
+      unorderedEquals(['kind', 'area', 'message', 'version', 'createdAt']),
+    );
     expect(data['version'], appVersion);
     expect(data['area'], 'bluetooth');
     expect(data['message'], report.message.trim());

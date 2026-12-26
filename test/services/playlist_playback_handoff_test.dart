@@ -76,10 +76,9 @@ void main() {
       await audio.onTaskRemoved();
       expect(platform.audibleSource, url);
       expect(audio.playbackState.value.playing, isTrue);
-      final player = platform.players.values.singleWhere(
-        (player) => player._loadedSource == url,
-      );
-      player.publish(ProcessingStateMessage.buffering);
+      platform.players.values
+          .singleWhere((player) => player._loadedSource == url)
+          .publish(ProcessingStateMessage.buffering);
       await audio.playbackState
           .firstWhere((s) => s.processingState == AudioProcessingState.buffering)
           .timeout(const Duration(seconds: 2));

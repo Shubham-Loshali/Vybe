@@ -241,12 +241,12 @@ class _Artwork extends StatelessWidget {
                 ),
               ),
             ),
-            Positioned(
+            const Positioned(
               right: 14,
               bottom: 10,
               child: Text(
                 'v$appVersion',
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.white,
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
