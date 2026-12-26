@@ -6,47 +6,54 @@ import 'package:vybe/constants/version.dart';
 import 'package:vybe/services/update_manager.dart';
 
 void main() {
-  test(
-    'rollout blocks older versions without disabling 10.6.8 or future builds',
-    () {
-      final policy = jsonDecode(
-        File('workers/update-policy/check.json').readAsStringSync(),
-      ) as Map<String, dynamic>;
-      final fallbackPolicy = jsonDecode(File('check.json').readAsStringSync());
-      expect(fallbackPolicy, policy);
-      final target = policy['version'] as String;
-      // A local QA build can be newer than the last published update.
-      expect(isLatestVersionHigher(appVersion, target), isFalse);
-      expect(policy['force_shutdown'], isFalse);
-      expect(isLatestVersionHigher('10.6.2', target), isTrue);
-      expect(isLatestVersionHigher('10.6.3', target), isTrue);
-      expect(isLatestVersionHigher('v10.6.3+206', target), isTrue);
-      expect(isLatestVersionHigher('10.6.4', target), isTrue);
-      expect(isLatestVersionHigher('v10.6.4+207', target), isTrue);
-      expect(isLatestVersionHigher('10.6.5', target), isTrue);
-      expect(isLatestVersionHigher('v10.6.5+208', target), isTrue);
-      expect(isLatestVersionHigher('10.6.6', target), isTrue);
-      expect(isLatestVersionHigher('v10.6.6+217', target), isTrue);
-      expect(isLatestVersionHigher('10.6.7', target), isTrue);
-      expect(isLatestVersionHigher('v10.6.7+214', target), isTrue);
-      expect(isLatestVersionHigher('10.6.8', target), isFalse);
-      expect(isLatestVersionHigher('v10.6.8+218', target), isFalse);
-      expect(isLatestVersionHigher('10.6.9', target), isFalse);
-      expect(policy['minimum_version'], target);
-      expect(
-        policy['blocked_versions'],
-        containsAll(['10.6.0', '10.6.1', '10.6.2', '10.6.3', '10.6.4', '10.6.5', '10.6.6', '10.6.7']),
-      );
-      expect(policy['blocked_versions'], isNot(contains(target)));
-      for (final name in ['url', 'arm64url', 'companion_url']) {
-        expect(Uri.parse(policy[name] as String).scheme, 'https');
-        expect(policy[name], contains('/v10.6.8/'));
-      }
-      expect(policy['url'], endsWith('/Vybe.apk'));
-      expect(policy['arm64url'], policy['url']);
-      expect(policy['companion_url'], endsWith('/companion/Vybe.apk'));
-      expect(Uri.parse(policy['companion_url'] as String).host,
-          'vybe.shubham-loshali18.workers.dev');
-    },
-  );
+  test('rollout blocks older versions without disabling 10.6.9 or future builds', () {
+    final policy = jsonDecode(
+      File('workers/update-policy/check.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final fallbackPolicy = jsonDecode(File('check.json').readAsStringSync());
+    expect(fallbackPolicy, policy);
+    final target = policy['version'] as String;
+    expect(target, '10.6.9');
+    // A local QA build can be newer than the last published update.
+    expect(isLatestVersionHigher(appVersion, target), isFalse);
+    expect(policy['force_shutdown'], isFalse);
+    for (final build in [
+      'v10.6.3+206',
+      'v10.6.4+207',
+      'v10.6.5+208',
+      'v10.6.6+217',
+      'v10.6.7+214',
+      'v10.6.8+218',
+    ]) {
+      expect(isLatestVersionHigher(build, target), isTrue, reason: build);
+    }
+    expect(isLatestVersionHigher('10.6.9', target), isFalse);
+    expect(isLatestVersionHigher('v10.6.9+219', target), isFalse);
+    expect(isLatestVersionHigher('10.6.10', target), isFalse);
+    expect(policy['minimum_version'], target);
+    for (var patch = 0; patch <= 8; patch++) {
+      final older = '10.6.$patch';
+      expect(policy['blocked_versions'], contains(older));
+      expect(isLatestVersionHigher(older, target), isTrue);
+    }
+    expect(policy['blocked_versions'], isNot(contains(target)));
+    for (final name in ['url', 'arm64url', 'companion_url']) {
+      expect(Uri.parse(policy[name] as String).scheme, 'https');
+      expect(policy[name], contains('/v$target/'));
+    }
+    expect(
+      policy['url'],
+      'https://github.com/Shubham-Loshali/Vybe/releases/download/v$target/Vybe.apk',
+    );
+    expect(
+      policy['announcementurl'],
+      'https://github.com/Shubham-Loshali/Vybe/releases/tag/v$target',
+    );
+    expect(policy['arm64url'], policy['url']);
+    expect(policy['companion_url'], endsWith('/companion/Vybe.apk'));
+    expect(
+      Uri.parse(policy['companion_url'] as String).host,
+      'vybe.shubham-loshali18.workers.dev',
+    );
+  });
 }
