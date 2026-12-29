@@ -43,15 +43,15 @@ class NullArtworkWidget extends StatelessWidget {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: colorScheme.primaryContainer.withValues(alpha: 0.55),
+                  color: colorScheme.onSurface.withValues(alpha: 0.06),
                 ),
                 child: Icon(
                   icon,
                   size: calculatedIconSize,
-                  color: colorScheme.onPrimaryContainer,
+                  color: colorScheme.onSurfaceVariant,
                 ),
               ),
-              if (title != null) ...[
+              if (title != null && size >= 110) ...[
                 SizedBox(height: size * 0.045),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: size * 0.08),

@@ -140,14 +140,7 @@ class NavigationManager {
             path: homePath,
             pageBuilder: (context, GoRouterState state) {
               return getPage(
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: offlineMode,
-                  builder: (context, isOffline, _) {
-                    return isOffline
-                        ? const UserSongsPage(page: 'offline')
-                        : const HomePage();
-                  },
-                ),
+                child: const HomePage(),
                 state: state,
               );
             },

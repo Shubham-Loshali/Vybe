@@ -64,13 +64,14 @@ class _CustomSearchBarState extends State<CustomSearchBar> {
         : colorScheme.onSurfaceVariant;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: EdgeInsets.symmetric(vertical: widget.prominent ? 7 : 10),
       child: SearchBar(
+        constraints: BoxConstraints(minHeight: widget.prominent ? 48 : 50),
         elevation: WidgetStateProperty.all(0),
         shadowColor: WidgetStateProperty.all(Colors.transparent),
         backgroundColor: WidgetStateProperty.all(fieldColor),
         overlayColor: WidgetStateProperty.all(
-          colorScheme.primary.withValues(alpha: 0.08),
+          textColor.withValues(alpha: 0.05),
         ),
         shape: WidgetStateProperty.all(
           RoundedRectangleBorder(
@@ -78,14 +79,14 @@ class _CustomSearchBarState extends State<CustomSearchBar> {
           ),
         ),
         padding: WidgetStateProperty.all(
-          const EdgeInsets.symmetric(horizontal: 16),
+          const EdgeInsets.symmetric(horizontal: 11),
         ),
         hintText: widget.labelText,
         hintStyle: WidgetStateProperty.all(
           TextStyle(
             color: hintColor,
             fontSize: 16,
-            fontWeight: widget.prominent ? FontWeight.w600 : FontWeight.w400,
+            fontWeight: widget.prominent ? FontWeight.w700 : FontWeight.w400,
           ),
         ),
         textStyle: WidgetStateProperty.all(

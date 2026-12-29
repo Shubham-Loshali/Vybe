@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vybe/constants/app_constants.dart';
 import 'package:vybe/extensions/l10n.dart';
 import 'package:vybe/main.dart' show logger, audioHandler;
+import 'package:vybe/screens/liked_songs_page.dart';
 import 'package:vybe/services/common_services.dart';
 import 'package:vybe/services/data_manager.dart';
 import 'package:vybe/services/home_playback_history.dart';
@@ -63,6 +64,7 @@ class _UserSongsPageState extends State<UserSongsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.page == 'liked') return const LikedSongsPage();
     final title = getTitle(widget.page, context);
     final icon = getIcon(widget.page);
     final isOfflineSongs = title == context.l10n!.offlineSongs;
@@ -380,9 +382,7 @@ class _UserSongsPageState extends State<UserSongsPage> {
             ? PlaylistUtils.findSongIndexByYtid(playlist, songId)
             : index;
         if (fullIndex == -1) {
-          logger.log(
-            'Warning: Song $songId not found in full song list',
-          );
+          logger.log('Warning: Song $songId not found in full song list');
         }
         audioHandler.playPlaylistSong(
           playlist: playlist,

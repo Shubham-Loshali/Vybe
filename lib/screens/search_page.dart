@@ -10,10 +10,12 @@ import 'package:vybe/database/radio_stations.db.dart';
 import 'package:vybe/extensions/l10n.dart';
 import 'package:vybe/main.dart';
 import 'package:vybe/models/radio_model.dart';
+import 'package:vybe/services/cloud_sync_service.dart';
 import 'package:vybe/services/common_services.dart';
 import 'package:vybe/services/data_manager.dart';
 import 'package:vybe/services/playlists_manager.dart';
 import 'package:vybe/services/router_service.dart';
+import 'package:vybe/utilities/account_name.dart';
 import 'package:vybe/utilities/app_utils.dart';
 import 'package:vybe/utilities/artwork_provider.dart';
 import 'package:vybe/utilities/flutter_toast.dart';
@@ -273,6 +275,27 @@ class _SearchPageState extends State<SearchPage> {
   int _latestSuggestionRequest = 0;
   int _latestSearchRequest = 0;
   bool _editingQuery = false;
+  // The keyboard can submit the query while its live results are loading.
+  // Reuse that lookup once, and only for the exact same query.
+  ({String query, Future<List> results, DateTime started})? _typedLookup;
+
+  Future<List> _songsForSubmission(String query, int requestId) async {
+    final typed = _typedLookup;
+    _typedLookup = null;
+    if (typed != null &&
+        typed.query == query &&
+        DateTime.now().difference(typed.started) <
+            const Duration(seconds: 15)) {
+      try {
+        final songs = await typed.results;
+        if (songs.isNotEmpty) return songs;
+      } catch (_) {
+        // The live request logged the error. Explicit submission may retry.
+      }
+      if (!mounted || requestId != _latestSearchRequest) return [];
+    }
+    return widget.songSearch?.call(query) ?? fetchSongsList(query);
+  }
 
   @override
   void initState() {
@@ -285,6 +308,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void _cancelSearch() {
+    _typedLookup = null;
     _debounce?.cancel();
     _latestSearchRequest++;
     _latestSuggestionRequest++;
@@ -570,8 +594,7 @@ class _SearchPageState extends State<SearchPage> {
 
       Future<void> publishSongs() async {
         try {
-          var songs =
-              await (widget.songSearch?.call(query) ?? fetchSongsList(query));
+          var songs = await _songsForSubmission(query, requestId);
           if (!mounted || requestId != _latestSearchRequest) return;
 
           if (songs.isEmpty) {
@@ -590,8 +613,20 @@ class _SearchPageState extends State<SearchPage> {
 
           if (!mounted || requestId != _latestSearchRequest) return;
           setState(() => _songsSearchResult = songs);
-          // The top results are the ones usually tapped: get them ready.
-          prefetchSongStreamUrls(songs, limit: 2);
+          // Prepare URLs for the first few visible rows, two at a time.
+          // A tap joins the same lookup. No audio is downloaded here.
+          prefetchSongStreamUrls(
+            songs.take(6),
+            limit: 6,
+            parallel: true,
+            isCurrent: () =>
+                mounted &&
+                requestId == _latestSearchRequest &&
+                (_resultFilter == null || _resultFilter == 'songs') &&
+                (ModalRoute.of(context)?.isCurrent ?? true) &&
+                WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed,
+          );
         } catch (e, stackTrace) {
           logger.log(
             'Error while searching online songs',
@@ -698,6 +733,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void _onQueryChanged(String value) {
+    _typedLookup = null;
     _debounce?.cancel();
     final suggestionRequest = ++_latestSuggestionRequest;
     // Typing invalidates an older submitted search immediately, before its
@@ -724,8 +760,10 @@ class _SearchPageState extends State<SearchPage> {
           _editingQuery;
 
       // Songs appear under the suggestions as you type, like Spotify.
+      final lookup = widget.songSearch?.call(query) ?? fetchSongsList(query);
+      _typedLookup = (query: query, results: lookup, started: DateTime.now());
       unawaited(
-        (widget.songSearch?.call(query) ?? fetchSongsList(query))
+        lookup
             .then((songs) {
               if (!stillCurrent()) return;
               setState(() => _liveSongs = songs);
@@ -768,7 +806,55 @@ class _SearchPageState extends State<SearchPage> {
       child: Scaffold(
         // While searching the field takes over the top, with a back arrow,
         // like Spotify. Otherwise the page shows its title and a white field.
-        appBar: isSearching ? null : AppBar(title: Text(context.l10n!.search)),
+        appBar: isSearching
+            ? null
+            : AppBar(
+                automaticallyImplyLeading: false,
+                titleSpacing: 16,
+                title: Row(
+                  children: [
+                    InkWell(
+                      onTap: () => context.go(NavigationManager.settingsPath),
+                      child: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: const Color(0xffff7043),
+                        foregroundColor: Colors.black,
+                        child: Builder(
+                          builder: (_) {
+                            final name = accountFirstName(
+                              CloudSyncService.instance.currentUser.value,
+                            );
+                            return name.isEmpty
+                                ? const Icon(Icons.person_outline, size: 20)
+                                : Text(
+                                    name.characters.first.toUpperCase(),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  );
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      context.l10n!.search,
+                      style: const TextStyle(
+                        fontSize: 23,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+                actions: [
+                  IconButton(
+                    tooltip: context.l10n!.recentSearches,
+                    onPressed: _inputNode.requestFocus,
+                    icon: const Icon(Icons.history),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ),
         body: SafeArea(
           bottom: false,
           top: isSearching,

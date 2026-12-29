@@ -12,6 +12,7 @@ class PlaylistActionButtons extends StatelessWidget {
     super.key,
     required this.onPlay,
     required this.onShuffle,
+    this.compact = false,
     this.isLoading = false,
     this.leading = const [],
   });
@@ -20,6 +21,7 @@ class PlaylistActionButtons extends StatelessWidget {
 
   final AsyncCallback onShuffle;
 
+  final bool compact;
   final bool isLoading;
 
   /// Like, download and similar buttons shown before the play controls.
@@ -58,9 +60,9 @@ class PlaylistActionButtons extends StatelessWidget {
         IconButton.filled(
           tooltip: context.l10n!.play,
           style: IconButton.styleFrom(
-            backgroundColor: const Color(0xFF1DB954),
+            backgroundColor: const Color(0xFF1ED760),
             foregroundColor: Colors.black,
-            fixedSize: const Size(56, 56),
+            fixedSize: Size.square(compact ? 48 : 56),
             shape: const CircleBorder(),
           ),
           iconSize: 30,

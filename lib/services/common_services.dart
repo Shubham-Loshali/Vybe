@@ -20,6 +20,7 @@ import 'package:vybe/services/settings_manager.dart';
 import 'package:vybe/utilities/app_utils.dart';
 import 'package:vybe/utilities/formatter.dart';
 import 'package:vybe/utilities/map_utils.dart';
+import 'package:vybe/utilities/stream_prefetch.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 List globalSongs = [];
@@ -84,29 +85,23 @@ const Duration _manifestTimeout = Duration(seconds: 12);
 const Duration _cacheValidationDuration = Duration(hours: 1);
 
 /// Fetches a stream manifest for a song, honoring proxy settings.
-Future<StreamManifest?> _fetchStreamManifest(String songId) async {
+Future<StreamManifest?> _fetchStreamManifest(
+  String songId,
+  String quality,
+) async {
   if (useProxy.value) {
     return ProxyManager().getSongManifest(songId).timeout(_manifestTimeout);
   }
 
-  try {
-    return await getManifestWithFallback(
-      ytClient,
-      songId,
-      timeout: _manifestTimeout,
-    );
-  } on Exception catch (error, stackTrace) {
-    logger.log(
-      'Direct stream lookup failed for $songId; trying proxy fallback',
-      error: error,
-      stackTrace: stackTrace,
-    );
-    final manifest = await ProxyManager()
-        .getSongManifestViaProxy(songId)
-        .timeout(_manifestTimeout);
-    if (manifest != null) return manifest;
-    Error.throwWithStackTrace(error, stackTrace);
-  }
+  // With proxies disabled, use only the direct clients. Waiting for a
+  // separate proxy pool here used to add up to 12s after a failed lookup.
+  return getManifestWithFallback(
+    ytClient,
+    songId,
+    timeout: _manifestTimeout,
+    selectAudio: (manifest) =>
+        selectAudioOnlyStreamForQuality(manifest.audioOnly, quality: quality),
+  );
 }
 
 /// Returns a cached song URL if present and still valid.
@@ -167,12 +162,17 @@ DateTime? _streamUrlExpiry(String url) {
       : DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
 }
 
-/// Starts looking up stream URLs for [songs] in the background, so they play
-/// instantly when tapped. Songs already cached, downloaded or live are
+/// Starts looking up stream URLs for [songs] in the background to reduce
+/// the wait after a tap. Songs already cached, downloaded or live are
 /// skipped, and at most [limit] are looked up.
-void prefetchSongStreamUrls(Iterable<dynamic> songs, {int limit = 3}) {
+void prefetchSongStreamUrls(
+  Iterable<dynamic> songs, {
+  int limit = 3,
+  bool parallel = false,
+  bool Function()? isCurrent,
+}) {
   if (offlineMode.value) return;
-  final ids = <String>[];
+  final ids = <String>{};
   for (final song in songs) {
     if (ids.length >= limit) break;
     if (song is! Map || song['isLive'] == true) continue;
@@ -184,13 +184,15 @@ void prefetchSongStreamUrls(Iterable<dynamic> songs, {int limit = 3}) {
     ids.add(id);
   }
   if (ids.isEmpty) return;
-  // One at a time, so prefetching never competes with a song being played.
   unawaited(
-    Future(() async {
-      for (final id in ids) {
+    prefetchStreamMetadata(
+      ids,
+      parallel: parallel,
+      isCurrent: () => !offlineMode.value && (isCurrent?.call() ?? true),
+      resolve: (id) async {
         await fetchSongStreamUrl(id, false);
-      }
-    }),
+      },
+    ),
   );
 }
 
@@ -811,7 +813,7 @@ Future<AudioOnlyStreamInfo?> fetchBestAudioStream(
     final cachedStream = _getSelectedAudioStream(key);
     if (cachedStream != null) return cachedStream;
 
-    final manifest = await _fetchStreamManifest(songId);
+    final manifest = await _fetchStreamManifest(songId, requestedQuality);
     final audioStream = manifest?.audioOnly;
     if (audioStream == null || audioStream.isEmpty) {
       logger.log('fetchBestAudioStream: no audio streams for $songId');

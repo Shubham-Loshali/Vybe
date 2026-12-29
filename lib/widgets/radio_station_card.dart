@@ -88,10 +88,10 @@ class _RadioStationCardState extends State<RadioStationCard> {
                   errorBuilder: (context, error, stackTrace) => Container(
                     width: 56,
                     height: 56,
-                    color: colorScheme.primaryContainer,
+                    color: colorScheme.surfaceContainerHigh,
                     child: Icon(
                       FluentIcons.sound_source_24_regular,
-                      color: colorScheme.onPrimaryContainer,
+                      color: colorScheme.onSurfaceVariant,
                       size: 26,
                     ),
                   ),

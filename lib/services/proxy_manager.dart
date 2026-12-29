@@ -104,8 +104,8 @@ class ProxyManager {
     _closeAllProxyResources();
   }
 
-  Future<void> _fetchProxies({bool allowWhenDisabled = false}) async {
-    if (!useProxy.value && !allowWhenDisabled) return;
+  Future<void> _fetchProxies() async {
+    if (!useProxy.value) return;
     final activeFetch = _fetchingProxiesFuture;
     if (activeFetch != null) {
       await activeFetch;
@@ -116,11 +116,11 @@ class ProxyManager {
       _proxiesByCountry.clear();
 
       final fetchTasks = <Future>[]
-        ..add(_fetchProxyScrape(allowWhenDisabled: allowWhenDisabled))
-        ..add(_fetchGeonode(allowWhenDisabled: allowWhenDisabled))
-        ..add(_fetchOpenProxyList(allowWhenDisabled: allowWhenDisabled))
-        ..add(_fetchSpysMe(allowWhenDisabled: allowWhenDisabled))
-        ..add(_fetchProxifly(allowWhenDisabled: allowWhenDisabled));
+        ..add(_fetchProxyScrape())
+        ..add(_fetchGeonode())
+        ..add(_fetchOpenProxyList())
+        ..add(_fetchSpysMe())
+        ..add(_fetchProxifly());
       final fetch = Future.wait(fetchTasks);
       _fetchingProxiesFuture = fetch;
       await fetch.whenComplete(() {
@@ -308,10 +308,9 @@ class ProxyManager {
   Future<StreamManifest?> _validateProxy(
     ProxyInfo proxy,
     String songId,
-    int timeoutSeconds, {
-    bool allowWhenDisabled = false,
-  }) async {
-    if (!useProxy.value && !allowWhenDisabled) return null;
+    int timeoutSeconds,
+  ) async {
+    if (!useProxy.value) return null;
     _ProxyResources? resources;
     YoutubeExplode? ytClient;
     try {
@@ -365,18 +364,14 @@ class ProxyManager {
     }
   }
 
-  Future<ProxyInfo?> _getRandomProxy({
-    String? preferredCountry,
-    bool allowWhenDisabled = false,
-  }) async {
-    if (!useProxy.value && !allowWhenDisabled) return null;
+  Future<ProxyInfo?> _getRandomProxy({String? preferredCountry}) async {
+    if (!useProxy.value) return null;
     try {
       if (!_hasFetched) {
-        await (_fetchingProxiesFuture ??
-            _fetchProxies(allowWhenDisabled: allowWhenDisabled));
+        await (_fetchingProxiesFuture ?? _fetchProxies());
       }
       if (_hasFetched && _proxiesByCountry.isEmpty) {
-        await _fetchProxies(allowWhenDisabled: allowWhenDisabled);
+        await _fetchProxies();
       }
       if (_proxiesByCountry.isEmpty) return null;
 
@@ -556,38 +551,16 @@ class ProxyManager {
     return manifest;
   }
 
-  /// Attempts proxies without repeating the direct manifest lookup.
-  ///
-  /// Used as a last-resort after normal stream resolution fails, even when
-  /// the user has not enabled routine proxy use.
-  Future<StreamManifest?> getSongManifestViaProxy(String songId) async {
-    if (DateTime.now().difference(_lastFetched).inMinutes >=
-        _proxyRefreshIntervalMinutes) {
-      await _fetchProxies(allowWhenDisabled: true);
-    }
-
-    _maybeCleanupProxies();
-    return _tryProxies(songId, allowWhenDisabled: true);
-  }
-
-  Future<StreamManifest?> _tryProxies(
-    String songId, {
-    bool allowWhenDisabled = false,
-  }) async {
-    if (!useProxy.value && !allowWhenDisabled) return null;
+  Future<StreamManifest?> _tryProxies(String songId) async {
+    if (!useProxy.value) return null;
     StreamManifest? manifest;
     var attempts = 0;
     const maxAttempts = 5;
     do {
       if (attempts++ >= maxAttempts) break;
-      final proxy = await _getRandomProxy(allowWhenDisabled: allowWhenDisabled);
+      final proxy = await _getRandomProxy();
       if (proxy == null) break;
-      manifest = await _validateProxy(
-        proxy,
-        songId,
-        5,
-        allowWhenDisabled: allowWhenDisabled,
-      );
+      manifest = await _validateProxy(proxy, songId, 5);
     } while (manifest == null);
     return manifest;
   }
@@ -689,8 +662,8 @@ class ProxyManager {
     return null;
   }
 
-  Future<void> _fetchSpysMe({bool allowWhenDisabled = false}) async {
-    if (!useProxy.value && !allowWhenDisabled) return;
+  Future<void> _fetchSpysMe() async {
+    if (!useProxy.value) return;
     try {
       const url = 'https://spys.me/proxy.txt';
       final response = await http
@@ -737,8 +710,8 @@ class ProxyManager {
     );
   }
 
-  Future<void> _fetchProxyScrape({bool allowWhenDisabled = false}) async {
-    if (!useProxy.value && !allowWhenDisabled) return;
+  Future<void> _fetchProxyScrape() async {
+    if (!useProxy.value) return;
     try {
       const url =
           'https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=json&protocol=http&ssl=yes';
@@ -780,8 +753,8 @@ class ProxyManager {
     }
   }
 
-  Future<void> _fetchOpenProxyList({bool allowWhenDisabled = false}) async {
-    if (!useProxy.value && !allowWhenDisabled) return;
+  Future<void> _fetchOpenProxyList() async {
+    if (!useProxy.value) return;
     try {
       const url =
           'https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS.txt';
@@ -812,8 +785,8 @@ class ProxyManager {
     }
   }
 
-  Future<void> _fetchGeonode({bool allowWhenDisabled = false}) async {
-    if (!useProxy.value && !allowWhenDisabled) return;
+  Future<void> _fetchGeonode() async {
+    if (!useProxy.value) return;
     try {
       const url =
           'https://proxylist.geonode.com/api/proxy-list?limit=50&page=1&sort_by=lastChecked&sort_type=desc&protocols=http%2Chttps';
@@ -849,8 +822,8 @@ class ProxyManager {
     }
   }
 
-  Future<void> _fetchProxifly({bool allowWhenDisabled = false}) async {
-    if (!useProxy.value && !allowWhenDisabled) return;
+  Future<void> _fetchProxifly() async {
+    if (!useProxy.value) return;
     try {
       const url =
           'https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt';

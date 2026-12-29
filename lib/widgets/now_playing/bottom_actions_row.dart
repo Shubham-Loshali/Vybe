@@ -6,7 +6,6 @@ import 'package:vybe/main.dart';
 import 'package:vybe/services/common_services.dart';
 import 'package:vybe/services/playlist_download_service.dart';
 import 'package:vybe/services/settings_manager.dart';
-import 'package:vybe/utilities/flutter_bottom_sheet.dart';
 import 'package:vybe/utilities/flutter_toast.dart';
 import 'package:vybe/utilities/mediaitem.dart';
 import 'package:vybe/utilities/playlist_dialogs.dart';
@@ -166,10 +165,7 @@ class _BottomActionsRowState extends State<BottomActionsRow> {
               icon: FluentIcons.apps_list_24_filled,
               colorScheme: colorScheme,
               size: responsiveIconSize,
-              onPressed: () => showCustomBottomSheet(
-                context,
-                const QueueWidget(isBottomSheet: true),
-              ),
+              onPressed: () => showQueueSheet(context),
               tooltip: l10n.queue,
             ),
           if (!offlineMode.value) ...[

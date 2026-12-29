@@ -67,7 +67,7 @@ class ShelfCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               textAlign: isArtist ? TextAlign.center : TextAlign.start,
               style: const TextStyle(
-                color: Colors.white,
+
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
               ),
@@ -85,7 +85,7 @@ class ShelfCard extends StatelessWidget {
               textAlign: isArtist ? TextAlign.center : TextAlign.start,
               style: TextStyle(
                 color: colorScheme.onSurfaceVariant,
-                fontSize: 12,
+                fontSize: 13,
                 fontWeight: FontWeight.w400,
               ),
             ),

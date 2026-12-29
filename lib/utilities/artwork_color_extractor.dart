@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:vybe/utilities/artwork_provider.dart';
 
 class ArtworkColorExtractor {
   ArtworkColorExtractor._();
 
   static final Map<String, Color> _colorCache = {};
+  static final _pending = <String, Future<Color>>{};
   static const Color defaultGradientColor = Color(0xFF282828);
   static const Color defaultBackgroundBottom = Color(0xFF121212);
 
@@ -22,9 +23,19 @@ class ArtworkColorExtractor {
       return _colorCache[key]!;
     }
 
+    return _pending.putIfAbsent(
+      key,
+      () => _extract(key).whenComplete(() {
+        _pending.remove(key);
+      }),
+    );
+  }
+
+  static Future<Color> _extract(String key) async {
+    if (_colorCache.length >= 100) _colorCache.remove(_colorCache.keys.first);
     try {
       final imageProvider = ArtworkProvider.get(key);
-      final completer = Completer<ui.Image>();
+      final completer = Completer<ImageInfo>();
       final stream = imageProvider.resolve(
         const ImageConfiguration(size: Size(24, 24)),
       );
@@ -32,21 +43,41 @@ class ArtworkColorExtractor {
       late final ImageStreamListener listener;
       listener = ImageStreamListener(
         (ImageInfo info, bool _) {
-          stream.removeListener(listener);
-          completer.complete(info.image);
+          if (completer.isCompleted) {
+            info.dispose();
+          } else {
+            completer.complete(info);
+          }
         },
-        onError: (dynamic error, StackTrace? _) {
-          stream.removeListener(listener);
-          completer.completeError(error);
+        onError: (Object error, StackTrace? stack) {
+          if (!completer.isCompleted) completer.completeError(error, stack);
         },
       );
       stream.addListener(listener);
+      final info = await completer.future
+          .timeout(const Duration(milliseconds: 1500))
+          .whenComplete(() => stream.removeListener(listener));
 
-      final image = await completer.future.timeout(
-        const Duration(milliseconds: 1500),
+      // ImageConfiguration.size is a hint, not a decode limit. Never read a
+      // full resolution cover back to Dart or scan its millions of pixels.
+      final recorder = ui.PictureRecorder();
+      const side = 36;
+      const area = Rect.fromLTWH(0, 0, 36, 36);
+      final image = info.image;
+      Canvas(recorder).drawImageRect(
+        image,
+        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        area,
+        Paint()..filterQuality = FilterQuality.low,
       );
-
-      final byteData = await image.toByteData();
+      final picture = recorder.endRecording();
+      info.dispose();
+      final thumbnail = await picture
+          .toImage(side, side)
+          .whenComplete(picture.dispose);
+      final byteData = await thumbnail.toByteData().whenComplete(
+        thumbnail.dispose,
+      );
       if (byteData == null) {
         _colorCache[key] = defaultGradientColor;
         return defaultGradientColor;
@@ -99,4 +130,3 @@ class ArtworkColorExtractor {
 
   static void clearCache() => _colorCache.clear();
 }
-

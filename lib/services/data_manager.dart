@@ -13,6 +13,8 @@ import 'package:hive_ce/src/hive_impl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vybe/extensions/l10n.dart';
 import 'package:vybe/main.dart' show logger;
+import 'package:vybe/services/cover_cache.dart';
+import 'package:vybe/utilities/artwork_provider.dart';
 
 // Cache durations for different types of data
 const Duration songCacheDuration = Duration(hours: 1, minutes: 30);
@@ -135,6 +137,8 @@ Future<bool> clearCache() async {
 
     final cacheBox = await _openBox('cache');
     await cacheBox.clear();
+    ArtworkProvider.clearCache();
+    await CoverCache.shared.clear();
     return true;
   } catch (e, stackTrace) {
     logger.log('Failed to clear cache', error: e, stackTrace: stackTrace);

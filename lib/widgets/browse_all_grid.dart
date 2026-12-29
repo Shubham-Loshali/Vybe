@@ -1,5 +1,5 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vybe/widgets/playlist_artwork.dart';
 
 class _GenreItem {
   const _GenreItem({
@@ -55,8 +55,7 @@ class BrowseAllGrid extends StatelessWidget {
       title: 'Charts',
       color: Color(0xFF8D67AB),
       endColor: Color(0xFF6B4B85),
-      imageUrl:
-          'https://charts-images.scdn.co/assets/locale_en/regional/weekly/region_global_default.jpg',
+      imageUrl: 'https://charts-images.scdn.co/assets/locale_en/regional/weekly/region_global_default.jpg',
     ),
     _GenreItem(
       title: 'New Releases',
@@ -104,8 +103,7 @@ class BrowseAllGrid extends StatelessWidget {
       title: 'Devotional',
       color: Color(0xFFC39687),
       endColor: Color(0xFFA17769),
-      imageUrl:
-          'https://t.scdn.co/images/ad3e3f8f80eb494d998a435f7a5ae8c7',
+      imageUrl: 'https://t.scdn.co/images/ad3e3f8f80eb494d998a435f7a5ae8c7',
     ),
     _GenreItem(
       title: 'Workout',
@@ -186,111 +184,182 @@ class BrowseAllGrid extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(top: 12, bottom: 12),
-          child: Text(
-            'Browse all',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: _genres.length,
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisExtent: 104,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-          ),
-          itemBuilder: (context, index) {
-            final item = _genres[index];
-            return Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [item.color, item.endColor],
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () => onTap(item.title),
-                  child: Stack(
-                    children: [
-                      // Tilted Cover Picture in bottom-right corner with realistic shadow
-                      Positioned(
-                        right: -16,
-                        bottom: -4,
-                        child: Transform.rotate(
-                          angle: 0.44, // ~25 degrees tilt
-                          child: Container(
-                            width: 68,
-                            height: 68,
+        const SizedBox(height: 14),
+        _grid(context, _genres.take(6).toList(), columns, compact: true),
+        _heading('Discover something new'),
+        SizedBox(
+          height: 184,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            separatorBuilder: (_, __) => const SizedBox(width: 12),
+            itemCount: 6,
+            itemBuilder: (_, i) {
+              final genre = _genres[[8, 9, 10, 14, 11, 18][i]];
+              final query = [
+                'Hindi pop',
+                'Punjabi hip-hop',
+                'Indie India',
+                'Workout beats',
+                'Love songs',
+                'Piano classics',
+              ][i];
+              return Semantics(
+                button: true,
+                child: GestureDetector(
+                  onTap: () => onTap(query),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: 124,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          PlaylistArtwork(
+                            playlistArtwork: genre.imageUrl,
+                            size: 184,
+                            fallback: ColoredBox(color: genre.endColor),
+                          ),
+                          const DecoratedBox(
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(6),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x66000000),
-                                  blurRadius: 10,
-                                  offset: Offset(2, 4),
-                                ),
-                              ],
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
-                              child: CachedNetworkImage(
-                                imageUrl: item.imageUrl,
-                                fit: BoxFit.cover,
-                                fadeInDuration:
-                                    const Duration(milliseconds: 250),
-                                errorWidget: (_, __, ___) => const ColoredBox(
-                                  color: Colors.black26,
-                                  child: Icon(
-                                    Icons.music_note,
-                                    color: Colors.white38,
-                                    size: 28,
-                                  ),
-                                ),
-                                placeholder: (_, __) => const ColoredBox(
-                                  color: Colors.black12,
-                                ),
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, Colors.black87],
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                      // Genre title in top-left
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 56, 12),
-                        child: Text(
-                          item.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.4,
+                          Positioned(
+                            bottom: 12,
+                            left: 9,
+                            right: 6,
+                            child: Text(
+                              '#${query.toLowerCase()}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
+        _heading('Browse all'),
+        _grid(context, _genres.skip(6).toList(), columns),
         const SizedBox(height: 16),
       ],
     );
   }
+
+  Widget _heading(String title) => Padding(
+    padding: const EdgeInsets.only(top: 18, bottom: 10),
+    child: Text(
+      title,
+      style: const TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -.4,
+      ),
+    ),
+  );
+
+  Widget _grid(
+    BuildContext context,
+    List<_GenreItem> items,
+    int columns, {
+    bool compact = false,
+  }) => GridView.builder(
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    itemCount: items.length,
+    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: columns,
+      mainAxisExtent:
+          (compact ? 64.0 : 88.0) +
+          (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 32) * 2,
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+    ),
+    itemBuilder: (context, index) {
+      final item = items[index];
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [item.color, item.endColor],
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => onTap(item.title),
+            child: Stack(
+              children: [
+                // Tilted Cover Picture in bottom-right corner with realistic shadow
+                Positioned(
+                  right: -6,
+                  bottom: -4,
+                  child: Transform.rotate(
+                    angle: 0.44, // ~25 degrees tilt
+                    child: Container(
+                      width: compact ? 48 : 64,
+                      height: compact ? 48 : 64,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(6),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x66000000),
+                            blurRadius: 10,
+                            offset: Offset(2, 4),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: PlaylistArtwork(
+                          playlistArtwork: item.imageUrl,
+                          size: compact ? 48 : 64,
+                          fallback: const ColoredBox(
+                            color: Colors.black26,
+                            child: Icon(
+                              Icons.graphic_eq,
+                              color: Colors.white70,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                // Genre title in top-left
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(9, 9, 40, 4),
+                  child: Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }

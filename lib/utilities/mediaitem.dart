@@ -7,7 +7,8 @@ Map mediaItemToMap(MediaItem mediaItem) {
   return {
     'id': mediaItem.id,
     'ytid': extras?['ytid'],
-    'album': mediaItem.album.toString(),
+    'album': mediaItem.album ?? '',
+    if (extras?['albumId'] != null) 'albumId': extras!['albumId'],
     'artist': mediaItem.artist.toString(),
     'title': mediaItem.title,
     'artistId': extras?['artistId'],
@@ -32,10 +33,13 @@ MediaItem mapToMediaItem(Map song) {
     artUri = Uri.file(artworkPath);
   } else {
     final highRes = song['highResImage']?.toString();
-    final lowRes = song['lowResImage']?.toString();
-    final candidate = (highRes != null && highRes.isNotEmpty && highRes != 'null')
+    final lowRes = (song['lowResImage'] ?? song['image'])?.toString();
+    final candidate =
+        (highRes != null && highRes.isNotEmpty && highRes != 'null')
         ? highRes
-        : (lowRes != null && lowRes.isNotEmpty && lowRes != 'null' ? lowRes : null);
+        : (lowRes != null && lowRes.isNotEmpty && lowRes != 'null'
+              ? lowRes
+              : null);
     if (candidate != null) {
       artUri = Uri.tryParse(candidate);
     }
@@ -44,6 +48,9 @@ MediaItem mapToMediaItem(Map song) {
   return MediaItem(
     id: song['id']?.toString() ?? '',
     artist: song['artist']?.toString().trim() ?? '',
+    album: song['album'] is String && song['album'] != 'null'
+        ? song['album']
+        : null,
     title: song['title']?.toString() ?? '',
     artUri: artUri,
     duration: readMediaDuration(song['duration']),
@@ -51,6 +58,8 @@ MediaItem mapToMediaItem(Map song) {
       'lowResImage': song['lowResImage'],
       'ytid': song['ytid'],
       'artistId': song['artistId'],
+      if ((song['albumId'] ?? song['albumYtid']) != null)
+        'albumId': (song['albumId'] ?? song['albumYtid']).toString(),
       'videoAuthor': song['videoAuthor'],
       'isLive': song['isLive'],
       'highResImage': song['highResImage'],

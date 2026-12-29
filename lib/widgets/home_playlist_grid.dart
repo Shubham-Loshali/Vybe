@@ -28,7 +28,7 @@ class HomePlaylistGrid extends StatelessWidget {
         .take(7)
         .toList();
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-    final height = math.max(64, 14 * scale * 1.25 * 2 + 16).toDouble();
+    final height = math.max(48, 13 * scale * 1.2 * 2 + 12).toDouble();
 
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 8),
@@ -50,7 +50,7 @@ class HomePlaylistGrid extends StatelessWidget {
               if (index == 0) {
                 return _PlaylistShortcut(
                   title: context.l10n?.likedSongs ?? 'Liked songs',
-                  artwork: const LikedSongsCover(size: 64),
+                  artwork: const LikedSongsCover(size: 48),
                   onTap: onLikedSongsTap,
                 );
               }
@@ -60,7 +60,7 @@ class HomePlaylistGrid extends StatelessWidget {
                     playlist['title']?.toString() ??
                     context.l10n?.playlist ??
                     'Playlist',
-                artwork: PlaylistCover(playlist: playlist, size: 64),
+                artwork: PlaylistCover(playlist: playlist, size: 48),
                 onTap: () => onPlaylistTap(playlist),
               );
             },
@@ -100,7 +100,7 @@ class _PlaylistShortcut extends StatelessWidget {
           onTap: onTap,
           child: Row(
             children: [
-              SizedBox(width: 64, height: 64, child: artwork),
+              SizedBox(width: 48, height: 48, child: artwork),
               const SizedBox(width: 9),
               Expanded(
                 child: Text(

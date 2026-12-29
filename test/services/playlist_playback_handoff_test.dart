@@ -15,6 +15,7 @@ import 'package:vybe/services/audio_service.dart';
 import 'package:vybe/services/common_services.dart';
 import 'package:vybe/services/data_manager.dart';
 import 'package:vybe/services/settings_manager.dart';
+import 'package:vybe/widgets/player_item.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -80,7 +81,9 @@ void main() {
           .singleWhere((player) => player._loadedSource == url)
           .publish(ProcessingStateMessage.buffering);
       await audio.playbackState
-          .firstWhere((s) => s.processingState == AudioProcessingState.buffering)
+          .firstWhere(
+            (s) => s.processingState == AudioProcessingState.buffering,
+          )
           .timeout(const Duration(seconds: 2));
       await audio.onTaskRemoved();
       expect(platform.audibleSource, url);
@@ -94,6 +97,68 @@ void main() {
         audio.playbackState.value.processingState,
         AudioProcessingState.idle,
       );
+    },
+  );
+
+  test(
+    'Android source error recovers the same entry without stopping the service',
+    () async {
+      final originalPlatform = JustAudioPlatform.instance;
+      final platform = _PlaybackPlatform();
+      JustAudioPlatform.instance = platform;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const id = 'interrupted-stream';
+      const first = 'https://example.com/first.m4a';
+      const next = 'https://example.com/refreshed.m4a';
+      final refresh = Completer<String?>();
+      var calls = 0;
+      final audio = VybeAudioHandler(
+        resolveStream: (key, live) async =>
+            ++calls == 1 ? first : await refresh.future,
+      );
+      addTearDown(() async {
+        if (!refresh.isCompleted) refresh.complete(null);
+        await audio.stop();
+        await audio.audioPlayer.dispose();
+        JustAudioPlatform.instance = originalPlatform;
+        debugDefaultTargetPlatformOverride = null;
+      });
+      final started = platform.started.first;
+      await audio.addPlaylistToQueue([
+        {'ytid': id, 'title': 'Interrupted stream'},
+      ], replace: true);
+      expect(await started.timeout(const Duration(seconds: 2)), first);
+      final entry = audio.mediaItem.value?.id;
+      final states = <AudioProcessingState>[];
+      final sub = audio.playbackState.listen(
+        (s) => states.add(s.processingState),
+      );
+      addTearDown(sub.cancel);
+      final loading = audio.playbackState.firstWhere(
+        (s) => s.processingState == AudioProcessingState.loading && s.playing,
+      );
+      platform.players.values
+          .singleWhere((p) => p._loadedSource == first)
+          .publish(
+            ProcessingStateMessage.idle,
+            position: const Duration(seconds: 37),
+            errorCode: 0,
+          );
+      await loading.timeout(const Duration(seconds: 2));
+      await audio.onTaskRemoved();
+      expect(audio.shouldContinuePlayback, isTrue);
+      final restarted = platform.started.first;
+      refresh.complete(next);
+      expect(await restarted.timeout(const Duration(seconds: 2)), next);
+      await audio.playbackState
+          .firstWhere(
+            (s) => s.processingState == AudioProcessingState.ready && s.playing,
+          )
+          .timeout(const Duration(seconds: 2));
+      expect(platform.initialPosition, const Duration(seconds: 37));
+      expect(audio.mediaItem.value?.id, entry);
+      expect(states, isNot(contains(AudioProcessingState.idle)));
+      expect(calls, 2);
     },
   );
 
@@ -206,7 +271,10 @@ void main() {
       await audio.playResumableSong({'ytid': id, 'title': 'Media card'});
       expect(await started, url);
       await audio.pause();
-      expect(await audio.getChildren(AudioService.recentRootId), hasLength(1));
+      expect(
+        (await audio.getChildren(AudioService.recentRootId)).single.playable,
+        isTrue,
+      );
 
       final stopping = audio.stop();
       expect(
@@ -223,7 +291,10 @@ void main() {
       final resumed = platform.started.first;
       await audio.play();
       expect(await resumed, url);
-      expect(await audio.getChildren(AudioService.recentRootId), hasLength(1));
+      expect(
+        (await audio.getChildren(AudioService.recentRootId)).single.playable,
+        isTrue,
+      );
       final state = await audio.playbackState
           .firstWhere((state) => state.playing)
           .timeout(const Duration(seconds: 2));
@@ -255,6 +326,8 @@ void main() {
     final requested = platform.loading.first;
     final loading = audio.playResumableSong({'ytid': id, 'title': 'Loading'});
     expect(await requested, url);
+    expect(playerItem(audio).item?.title, 'Loading');
+    expect(playerItem(audio).pending, isTrue);
 
     final stopping = audio.stop();
     gate.complete();
@@ -606,6 +679,8 @@ void main() {
         expect(await requested, sources.last);
         expect(platform.audibleSource, isNull);
         expect(audio.mediaItem.value?.title, 'Track 1');
+        expect(playerItem(audio).item?.title, 'Track 2');
+        expect(playerItem(audio).pending, isTrue);
         await audio.onTaskRemoved();
         expect(audio.playbackState.value.playing, isTrue);
         expect(
@@ -622,6 +697,8 @@ void main() {
         final item = audio.mediaItem.value!;
         expect(item.extras?['ytid'], songs[1]['ytid']);
         expect(item.title, 'Track 2');
+        expect(playerItem(audio).item, same(item));
+        expect(playerItem(audio).pending, isFalse);
         expect(item.artUri.toString(), songs[1]['highResImage']);
         expect(audio.playbackState.value.queueIndex, 1);
       },
@@ -685,14 +762,21 @@ class _PlatformPlayer extends AudioPlayerPlatform {
     return LoadResponse(duration: const Duration(minutes: 3));
   }
 
+  @override
+  Future<SetAndroidAudioAttributesResponse> setAndroidAudioAttributes(
+    SetAndroidAudioAttributesRequest request,
+  ) async => SetAndroidAudioAttributesResponse();
+
   void publish(
     ProcessingStateMessage state, {
+    int? errorCode,
     Duration position = Duration.zero,
   }) {
     const duration = Duration(minutes: 3);
     events.add(
       PlaybackEventMessage(
         processingState: state,
+        errorCode: errorCode,
         updateTime: DateTime.now(),
         updatePosition: position,
         bufferedPosition: duration,

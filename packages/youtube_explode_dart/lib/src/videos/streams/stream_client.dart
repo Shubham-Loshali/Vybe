@@ -66,6 +66,10 @@ class StreamClient {
   /// it probably will be less reliable.
   /// If the extracted streams require signature decoding for which the watch page is required, the client will automatically fetch the watch page anyways (e.g. [YoutubeApiClient.tv]).
   ///
+  /// When [selectAudio] is supplied, return only audio-only formats and
+  /// validate the selected one. Otherwise return all formats and check the
+  /// first one as usual.
+  ///
   /// If the extraction fails an exception is thrown, to diagnose the issue enable the logging from the `logging` package, and open an issue with the output.
   /// For example add at the beginning of your code:
   /// ```dart
@@ -83,7 +87,8 @@ class StreamClient {
           'Use the ytClient parameter instead passing the proper [YoutubeApiClient]s')
       bool fullManifest = false,
       List<YoutubeApiClient>? ytClients,
-      bool requireWatchPage = true}) async {
+      bool requireWatchPage = true,
+      AudioOnlyStreamInfo? Function(StreamManifest)? selectAudio}) async {
     assert(ytClients == null || ytClients.isNotEmpty,
         'ytClients cannot be an empty list');
 
@@ -119,11 +124,21 @@ class StreamClient {
       _logger.fine(
           'Getting stream manifest for video $videoId with client: ${client.payload['context']['client']['clientName']}');
       try {
+        // Reuse a successfully parsed page once when retrying the same
+        // lookup. Never share it across videos, clients or playback sessions.
+        WatchPage? retryPage;
         await retry(_httpClient, () async {
-          final streams = await _getStreams(
+          final page = retryPage;
+          retryPage = null;
+          final watchPage = page ??
+              (requireWatchPage
+                  ? await WatchPage.get(_httpClient, videoId.value)
+                  : null);
+          final streams = await _getStream(
             videoId,
-            ytClient: client,
-            requireWatchPage: requireWatchPage,
+            client,
+            watchPage: watchPage,
+            audioOnly: selectAudio != null,
           ).toList();
           if (streams.isEmpty) {
             throw VideoUnavailableException(
@@ -131,16 +146,28 @@ class StreamClient {
             );
           }
 
+          final target = selectAudio == null
+              ? streams.first
+              : selectAudio(StreamManifest(streams));
+          if (target == null) {
+            throw VideoUnavailableException(
+              'Video "$videoId" has no matching stream.',
+            );
+          }
+          if (selectAudio != null && page == null) {
+            retryPage = watchPage;
+          }
+
           // Must use the same User-Agent/headers the client used to obtain
           // this URL, or googlevideo.com will return 403 even for a
           // perfectly valid, PO-Token-exempt stream.
           final response = await _httpClient.head(
-            streams.first.url,
+            target.url,
             headers: clientRequestHeaders(client),
           );
           if (response.statusCode == 403) {
             throw YoutubeExplodeException(
-              'Video $videoId returned 403 (stream: ${streams.first.tag})',
+              'Video $videoId returned 403 (stream: ${target.tag})',
             );
           }
           uniqueStreams.addAll(streams);
@@ -156,7 +183,8 @@ class StreamClient {
 
     // If the user has not provided any client retry with the tv which work also in some restricted videos.
     if (uniqueStreams.isEmpty && ytClients == null) {
-      return getManifest(videoId, ytClients: [YoutubeApiClient.tv]);
+      return getManifest(videoId,
+          ytClients: [YoutubeApiClient.tv], selectAudio: selectAudio);
     }
     if (uniqueStreams.isEmpty) {
       if (lastException is Error && lastException.stackTrace != null) {
@@ -277,22 +305,8 @@ class StreamClient {
     return const {};
   }
 
-  Stream<StreamInfo> _getStreams(VideoId videoId,
-      {required YoutubeApiClient ytClient,
-      bool requireWatchPage = true}) async* {
-    // Use await for instead of yield* to catch exceptions
-    await for (final stream
-        in _getStream(videoId, ytClient, requireWatchPage: requireWatchPage)) {
-      yield stream;
-    }
-  }
-
   Stream<StreamInfo> _getStream(VideoId videoId, YoutubeApiClient ytClient,
-      {bool requireWatchPage = true}) async* {
-    WatchPage? watchPage;
-    if (requireWatchPage) {
-      watchPage = await WatchPage.get(_httpClient, videoId.value);
-    }
+      {WatchPage? watchPage, required bool audioOnly}) async* {
     final playerResponse = await _controller
         .getPlayerResponse(videoId, ytClient, watchPage: watchPage);
 
@@ -313,19 +327,28 @@ class StreamClient {
         reason: playerResponse.videoPlayabilityError ?? '',
       );
     }
-    yield* _parseStreamInfo(playerResponse.streams,
+    // Video formats without contentLength would each require another HEAD,
+    // even when the player only needs audio.
+    Iterable<StreamInfoProvider> formats(Iterable<StreamInfoProvider> items) =>
+        audioOnly
+            ? items.where((s) =>
+                s.videoCodec.isNullOrWhiteSpace &&
+                !s.audioCodec.isNullOrWhiteSpace)
+            : items;
+
+    yield* _parseStreamInfo(formats(playerResponse.streams),
         watchPage: watchPage, videoId: videoId, ytClient: ytClient);
 
     if (!playerResponse.dashManifestUrl.isNullOrWhiteSpace) {
       final dashManifest =
           await _controller.getDashManifest(playerResponse.dashManifestUrl!);
-      yield* _parseStreamInfo(dashManifest.streams,
+      yield* _parseStreamInfo(formats(dashManifest.streams),
           watchPage: watchPage, videoId: videoId, ytClient: ytClient);
     }
     if (!playerResponse.hlsManifestUrl.isNullOrWhiteSpace) {
       final hlsManifest =
           await _controller.getHlsManifest(playerResponse.hlsManifestUrl!);
-      yield* _parseStreamInfo(hlsManifest.streams,
+      yield* _parseStreamInfo(formats(hlsManifest.streams),
           watchPage: watchPage, videoId: videoId, ytClient: ytClient);
     }
   }
@@ -438,6 +461,7 @@ class StreamClient {
         }
       }
 
+      if (url.host.isEmpty) continue;
       final contentLength = stream.contentLength ??
           (await _httpClient.getContentLength(
             url,

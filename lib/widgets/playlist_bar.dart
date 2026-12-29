@@ -411,13 +411,13 @@ class PlaylistBar extends StatelessWidget {
         width: 52,
         height: 52,
         decoration: BoxDecoration(
-          color: colorScheme.secondaryContainer,
+          color: colorScheme.surfaceContainerHigh,
           shape: BoxShape.circle,
         ),
         child: Icon(
           cubeIcon,
           size: 26,
-          color: colorScheme.onSecondaryContainer,
+          color: colorScheme.onSurfaceVariant,
         ),
       );
     }
@@ -427,7 +427,7 @@ class PlaylistBar extends StatelessWidget {
       width: 52,
       height: 52,
       decoration: BoxDecoration(
-        color: isLikedSongs ? null : colorScheme.secondaryContainer,
+        color: isLikedSongs ? null : colorScheme.surfaceContainerHigh,
         gradient: isLikedSongs
             ? const LinearGradient(
                 begin: Alignment.topLeft,
@@ -457,7 +457,7 @@ class PlaylistBar extends StatelessWidget {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-              color: colorScheme.secondaryContainer,
+              color: colorScheme.surfaceContainerHigh,
               shape: BoxShape.circle,
             ),
             child: Icon(
@@ -587,13 +587,13 @@ class PlaylistBar extends StatelessWidget {
       width: 52,
       height: 52,
       decoration: BoxDecoration(
-        color: colorScheme.secondaryContainer,
+        color: colorScheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Icon(
         FluentIcons.folder_24_regular,
         size: 26,
-        color: colorScheme.onSecondaryContainer,
+        color: colorScheme.onSurfaceVariant,
       ),
     );
   }

@@ -21,6 +21,7 @@ class NowPlayingControls extends StatelessWidget {
     super.key,
     required this.size,
     required this.audioId,
+    this.pending = false,
     required this.adjustedIconSize,
     required this.adjustedMiniIconSize,
     required this.metadata,
@@ -28,6 +29,7 @@ class NowPlayingControls extends StatelessWidget {
 
   final Size size;
   final dynamic audioId;
+  final bool pending;
   final double adjustedIconSize;
   final double adjustedMiniIconSize;
   final MediaItem metadata;
@@ -44,6 +46,9 @@ class NowPlayingControls extends StatelessWidget {
       builder: (context, constraints) {
         final availableHeight = constraints.maxHeight;
         final isCompact = availableHeight < 280;
+        // The full player scrolls vertically. Flex spacers need a finite
+        // height, so only distribute extra space in bounded layouts.
+        final fillHeight = constraints.hasBoundedHeight && !isCompact;
         final isVeryCompact = availableHeight < 200;
 
         final spacing = isVeryCompact
@@ -62,7 +67,7 @@ class NowPlayingControls extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!isCompact) const Spacer(),
+            if (fillHeight) const Spacer(),
             Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: isDesktop ? 16 : 24,
@@ -77,7 +82,8 @@ class NowPlayingControls extends StatelessWidget {
                       children: [
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onLongPress: () => _copyNowPlayingSong(context, metadata),
+                          onLongPress: () =>
+                              _copyNowPlayingSong(context, metadata),
                           child: MarqueeTextWidget(
                             text: metadata.title,
                             fontColor: Colors.white,
@@ -92,7 +98,8 @@ class NowPlayingControls extends StatelessWidget {
                             onTap: canOpenArtist
                                 ? () => _openArtistPage(context, metadata)
                                 : null,
-                            onLongPress: () => _copyNowPlayingSong(context, metadata),
+                            onLongPress: () =>
+                                _copyNowPlayingSong(context, metadata),
                             child: MarqueeTextWidget(
                               text: metadata.artist!,
                               fontColor: const Color(0xFFB3B3B3),
@@ -108,12 +115,23 @@ class NowPlayingControls extends StatelessWidget {
                 ],
               ),
             ),
-            if (!isCompact) const Spacer(),
+            if (fillHeight) const Spacer(),
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth: isDesktop ? 400 : constraints.maxWidth,
               ),
-              child: const PositionSlider(),
+              child: pending
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 24,
+                      ),
+                      child: LinearProgressIndicator(
+                        minHeight: 3,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const PositionSlider(),
             ),
             SizedBox(height: spacing),
             PlayerControlButtons(
@@ -121,7 +139,7 @@ class NowPlayingControls extends StatelessWidget {
               iconSize: adjustedIconSize * iconScale,
               miniIconSize: adjustedMiniIconSize * iconScale,
             ),
-            if (!isCompact) const Spacer(),
+            if (fillHeight) const Spacer(),
           ],
         );
       },

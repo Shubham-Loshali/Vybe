@@ -7,13 +7,18 @@ import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vybe/constants/app_constants.dart';
+import 'package:vybe/database/albums.db.dart';
+import 'package:vybe/database/playlists.db.dart';
+import 'package:vybe/database/radio_stations.db.dart';
 import 'package:vybe/extensions/l10n.dart';
 import 'package:vybe/main.dart';
+import 'package:vybe/screens/user_songs_page.dart';
 import 'package:vybe/services/cloud_sync_service.dart';
 import 'package:vybe/services/common_services.dart';
 import 'package:vybe/services/followed_artists_service.dart';
 import 'package:vybe/services/home_feed_service.dart';
 import 'package:vybe/services/home_playback_history.dart';
+import 'package:vybe/services/home_snapshot.dart';
 import 'package:vybe/services/listening_stats_service.dart';
 import 'package:vybe/services/playlist_download_service.dart';
 import 'package:vybe/services/playlists_manager.dart';
@@ -47,6 +52,55 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late Future<List<HomeShelf>> _feed;
+  List<HomeShelf> _saved = [];
+  int _revision = 0;
+  HomeSnapshot get _scope => HomeSnapshot(
+    CloudSyncService.instance.currentUser.value?.uid,
+    _country,
+    externalRecommendations.value,
+  );
+
+  Future<List<HomeShelf>> _load({bool force = false}) async {
+    final revision = ++_revision;
+    final scope = _scope;
+    if (offlineMode.value) return _saved;
+    try {
+      final result = await _feedService.load(_country, forceRefresh: force);
+      if (!mounted ||
+          revision != _revision ||
+          _scope != scope ||
+          result.isEmpty)
+        return _saved;
+      // A failed network refresh can return only bundled chart playlists.
+      final localOnly = result.every(
+        (s) => s.items.every((i) => i.kind == HomeItemKind.playlist),
+      );
+      if (localOnly &&
+          _saved.any(
+            (s) => s.items.any((i) => i.kind != HomeItemKind.playlist),
+          ))
+        return _saved;
+      _saved = result;
+      unawaited(
+        scope.write(result).catchError((Object e) {
+          logger.log('Home cache unavailable', error: e);
+        }),
+      );
+      return result;
+    } catch (_) {
+      return _saved;
+    }
+  }
+
+  void _resetFeed() {
+    if (!mounted) return;
+    setState(() {
+      if (offlineMode.value && _filter == 6) _filter = 0;
+      _saved = _scope.read();
+      _feed = _load(force: true);
+    });
+  }
+
   Timer? _recentlyPlayedDebounce;
   Timer? _onlineFeedRefresh;
   late final AppLifecycleListener _appLifecycle;
@@ -59,14 +113,16 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    _feed = _feedService.load(_country);
+    _saved = _scope.read();
+    _feed = _load();
     _appLifecycle = AppLifecycleListener(onResume: _refreshFeed);
     _onlineFeedRefresh = Timer.periodic(const Duration(minutes: 30), (_) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
         _refreshFeed();
       }
     });
-    externalRecommendations.addListener(_refreshFeed);
+    externalRecommendations.addListener(_resetFeed);
+    offlineMode.addListener(_resetFeed);
     userRecentlyPlayed.addListener(_scheduleFeedRefresh);
     userLikedSongsList.addListener(_scheduleFeedRefresh);
     _followed.addListener(_refreshFeed);
@@ -81,6 +137,7 @@ class _HomePageState extends State<HomePage> {
           CloudSyncService.instance.currentUser.value = existing;
         }
       }
+      if (offlineMode.value) return;
       if (CloudSyncService.instance.currentUser.value == null) {
         await AuthDialog.show(context);
       } else {
@@ -107,7 +164,9 @@ class _HomePageState extends State<HomePage> {
 
   void _onAuthChanged() {
     if (!mounted) return;
-    if (CloudSyncService.instance.currentUser.value == null) {
+    _resetFeed();
+    if (!offlineMode.value &&
+        CloudSyncService.instance.currentUser.value == null) {
       AuthDialog.show(context);
     }
   }
@@ -121,13 +180,14 @@ class _HomePageState extends State<HomePage> {
     userLikedSongsList.removeListener(_scheduleFeedRefresh);
     _followed.removeListener(_refreshFeed);
     CloudSyncService.instance.currentUser.removeListener(_onAuthChanged);
-    externalRecommendations.removeListener(_refreshFeed);
+    externalRecommendations.removeListener(_resetFeed);
+    offlineMode.removeListener(_resetFeed);
     super.dispose();
   }
 
   void _refreshFeed() {
     if (!mounted || offlineMode.value) return;
-    final pending = _feedService.load(_country);
+    final pending = _load();
     if (identical(pending, _feed)) return;
     setState(() {
       _feed = pending;
@@ -136,14 +196,14 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _refreshFromGesture() async {
     if (!mounted || offlineMode.value) return;
-    final pending = _feedService.load(_country, forceRefresh: true);
+    final pending = _load(force: true);
     setState(() {
       _feed = pending;
     });
     await pending;
   }
 
-  /// 0 = everything, 1 = playlists only, 2 = songs only.
+  // Filter order follows the pills in the header.
   int _filter = 0;
 
   String _getGreeting(User? user) {
@@ -165,6 +225,8 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (offlineMode.value && _saved.isEmpty)
+      return const UserSongsPage(page: 'offline');
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
@@ -185,14 +247,32 @@ class _HomePageState extends State<HomePage> {
         ),
         actions: [
           IconButton(
+            tooltip: context.l10n!.recentlyPlayed,
             icon: const Icon(FluentIcons.history_24_regular),
             onPressed: () =>
                 NavigationManager.router.go('/library/userSongs/recents'),
           ),
-          IconButton(
-            icon: const Icon(FluentIcons.settings_24_regular),
-            onPressed: () =>
-                NavigationManager.router.go(NavigationManager.settingsPath),
+          ValueListenableBuilder<User?>(
+            valueListenable: CloudSyncService.instance.currentUser,
+            builder: (_, user, __) {
+              final name = accountFirstName(user);
+              return IconButton(
+                tooltip: context.l10n!.settings,
+                icon: name.isEmpty
+                    ? const Icon(FluentIcons.settings_24_regular)
+                    : CircleAvatar(
+                        radius: 16,
+                        backgroundColor: const Color(0xffff7043),
+                        foregroundColor: Colors.black,
+                        child: Text(
+                          name.characters.first.toUpperCase(),
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                onPressed: () =>
+                    NavigationManager.router.go(NavigationManager.settingsPath),
+              );
+            },
           ),
           const SizedBox(width: 6),
         ],
@@ -203,9 +283,19 @@ class _HomePageState extends State<HomePage> {
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               child: FilterPills(
-                labels: ['All', context.l10n!.playlists, context.l10n!.songs],
+                labels: [
+                  'All',
+                  context.l10n!.playlists,
+                  context.l10n!.songs,
+                  context.l10n!.artists,
+                  context.l10n!.albums,
+                  'Moods',
+                  if (!offlineMode.value) 'Radio',
+                ],
                 selected: _filter,
-                onSelected: (i) => setState(() => _filter = i),
+                onSelected: (i) {
+                  setState(() => _filter = i);
+                },
               ),
             ),
           ),
@@ -219,6 +309,7 @@ class _HomePageState extends State<HomePage> {
   Widget _buildQuickAccessGrid() {
     return AnimatedBuilder(
       animation: Listenable.merge([
+        _followed,
         pinnedPlaylistIds,
         userCustomPlaylists,
         userPlaylistFolders,
@@ -231,16 +322,19 @@ class _HomePageState extends State<HomePage> {
         playlists: [
           ...resolvePinnedPlaylists(pinnedPlaylistIds.value),
           ...getUserCustomPlaylists(),
+          for (final a in _followed.value)
+            {...a, 'isArtist': true, 'ytid': homeItemId(a)},
           for (final folder in userPlaylistFolders.value)
             ...(folder['playlists'] as List? ?? const []).whereType<Map>(),
           ...userLikedPlaylists.value,
           ...resolvePinnedPlaylists(userPlaylists.value),
           ...offlinePlaylistService.offlinePlaylists.value.whereType<Map>(),
+          ...playlistsDB.take(3),
         ],
         onLikedSongsTap: () => context.push('/library/userSongs/liked'),
         onPlaylistTap: (playlist) {
           final id = Uri.encodeComponent(playlist['ytid'].toString().trim());
-          if (isArtistPlaylist(playlist)) {
+          if (playlist['isArtist'] == true || isArtistPlaylist(playlist)) {
             context.push('/home/artist/$id', extra: playlist);
           } else {
             context.push('/home/playlist/$id');
@@ -293,6 +387,8 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildPersonalizedFeed() {
     return FutureBuilder<List<HomeShelf>>(
+      key: ValueKey(_scope),
+      initialData: _saved.isEmpty ? null : _saved,
       future: _feed,
       builder: (context, snapshot) {
         final loading =
@@ -301,23 +397,69 @@ class _HomePageState extends State<HomePage> {
         return RefreshIndicator(
           onRefresh: _refreshFromGesture,
           child: ListView(
-            key: const PageStorageKey('personalized-home'),
+            key: PageStorageKey(('personalized-home', _filter)),
             physics: const AlwaysScrollableScrollPhysics(),
             padding: commonSingleChildScrollViewPadding,
             children: [
-              if (_filter != 2) _buildQuickAccessGrid(),
-              if (_filter == 0) const FeedbackHomeCard(),
-              _buildJumpBackIn(),
-              if (loading)
+              if (offlineMode.value)
+                ListTile(
+                  leading: const Icon(Icons.offline_pin_outlined),
+                  title: Text(context.l10n!.offlineSongs),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/library/userSongs/offline'),
+                ),
+              if (_filter <= 1) _buildQuickAccessGrid(),
+
+              if (_filter < 5) _buildJumpBackIn(),
+              if (loading && !offlineMode.value)
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: LinearProgressIndicator(
                     semanticsLabel: context.l10n!.loading,
                   ),
                 ),
-              for (final shelf in snapshot.data ?? <HomeShelf>[])
-                _buildShelf(shelf),
-              if (_filter == 0) _buildCurrentMonthRecapSection(),
+              if (_filter == 0 && !offlineMode.value)
+                _buildCurrentMonthRecapSection(),
+              if (_filter < 5)
+                for (final shelf in snapshot.data ?? _saved) _buildShelf(shelf),
+              if (_filter == 2 && userLikedSongsList.value.isNotEmpty)
+                _buildShelf((
+                  title: context.l10n!.likedSongs,
+                  subtitle: null,
+                  items: [
+                    for (final song
+                        in userLikedSongsList.value.whereType<Map>().take(12))
+                      (kind: HomeItemKind.song, data: song),
+                  ],
+                )),
+              if (_filter == 3 && _followed.value.isNotEmpty)
+                _buildShelf((
+                  title: 'Following',
+                  subtitle: null,
+                  items: [
+                    for (final artist in _followed.value)
+                      (kind: HomeItemKind.artist, data: artist),
+                  ],
+                )),
+              if (!offlineMode.value && (_filter == 2 || _filter == 3))
+                TextButton.icon(
+                  onPressed: () => context.go('/search'),
+                  icon: const Icon(Icons.search),
+                  label: Text(context.l10n!.search),
+                ),
+              if (_filter == 0) const FeedbackHomeCard(),
+              if (!offlineMode.value && (_filter == 0 || _filter == 6))
+                _radio(),
+              if (_filter == 0 || _filter == 1 || _filter == 5)
+                ..._categories(),
+              if (_filter == 0 || _filter == 4)
+                _rail(
+                  'Albums to explore',
+                  albumsDB.whereType<Map>().take(12).toList(),
+                  (album) => context.push(
+                    NavigationManager.playlistPath(homeItemId(album)),
+                  ),
+                ),
               const MiniPlayerBottomSpace(),
             ],
           ),
@@ -326,17 +468,128 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Iterable<Widget> _categories() sync* {
+    final used = <String>{};
+    for (final group in const {
+      'Chill & focus': 'lofi|workday|lounge|chill|classical|woods|study|calm',
+      'On the road': 'car |in the car|drive|road|sing.along|country',
+      'Turn up the energy':
+          'party|cardio|adrenaline|confidence|workout|trap|dance',
+      'Love & heartbreak': 'love|sad|emotional|ballads|spooning|romantic',
+      'Pop essentials': 'pop|teen|disney|hits|top 40',
+      'Remixes & beats': 'remix|sped up|rap|ncs|house',
+      'Around the world':
+          'french|italian|mexican|reggae|polskie|ingles|opm|estate',
+    }.entries) {
+      final pattern = RegExp(group.value, caseSensitive: false);
+      final matches = playlistsDB
+          .where(
+            (p) =>
+                pattern.hasMatch(p['title'].toString()) &&
+                used.add(homeItemId(p)),
+          )
+          .take(9)
+          .toList();
+      if (matches.isNotEmpty)
+        yield _rail(
+          group.key,
+          matches,
+          (p) => context.push(NavigationManager.playlistPath(homeItemId(p))),
+        );
+    }
+  }
+
+  Widget _radio() => _rail(
+    'Popular radio',
+    [
+      for (final r in radioStationsDB.take(10))
+        {'title': r.name, 'image': r.image, 'artist': r.genre, 'station': r},
+    ],
+    (item) async {
+      final r = item['station'];
+      final ok = await audioHandler.playRadioStream(
+        id: r.id,
+        name: r.name,
+        streamUrl: r.streamUrl,
+        image: r.image,
+        genre: r.genre,
+      );
+      if (!ok && mounted) showToast(context, context.l10n!.failedPlayingRadio);
+    },
+  );
+
+  Widget _rail(
+    String title,
+    List<Map> items,
+    ValueChanged<Map>? tap, {
+    Widget Function(int, double)? buildCard,
+    String? subtitle,
+  }) {
+    final size = (MediaQuery.sizeOf(context).width * .395).clamp(125.0, 192.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 21, bottom: 10),
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 21,
+              letterSpacing: -.55,
+            ),
+          ),
+        ),
+        if (subtitle != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+          ),
+        SizedBox(
+          height: size + 22 + MediaQuery.textScalerOf(context).scale(36),
+          child: ListView.separated(
+            key: PageStorageKey((title, _filter)),
+            scrollDirection: Axis.horizontal,
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            itemBuilder: (_, i) =>
+                buildCard?.call(i, size) ??
+                ShelfCard(
+                  playlist: items[i],
+                  size: size,
+                  subtitle: items[i]['artist']?.toString(),
+                  onTap: () => tap!(items[i]),
+                ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildShelf(HomeShelf shelf, {bool resume = false}) {
     final items = shelf.items
         .where(
           (item) => switch (_filter) {
-            1 => item.kind != HomeItemKind.song,
+            1 =>
+              item.kind == HomeItemKind.playlist ||
+                  item.kind == HomeItemKind.mix,
+            3 => item.kind == HomeItemKind.artist,
+            4 => item.kind == HomeItemKind.album,
             2 => item.kind == HomeItemKind.song,
             _ => true,
           },
         )
         .toList();
     if (items.isEmpty) return const SizedBox.shrink();
+    if (_filter != 2)
+      return _rail(
+        shelf.title,
+        [for (final item in items) item.data],
+        null,
+        subtitle: shelf.subtitle,
+        buildCard: (index, size) =>
+            _buildShelfCard(items[index], size, resume: resume),
+      );
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(

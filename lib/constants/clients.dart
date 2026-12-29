@@ -1,6 +1,7 @@
+import 'package:vybe/utilities/staggered_lookup.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
-/// Clients tried in order - the next one is used only if the previous fails
+/// Prefer the first client. A slow response can overlap the next lookup.
 const fallbackClients = [YoutubeApiClient.visionOs, YoutubeApiClient.android];
 
 // Client that produced the stream URL of each song, so playback can send
@@ -11,35 +12,25 @@ Future<StreamManifest> getManifestWithFallback(
   YoutubeExplode yt,
   String songId, {
   required Duration timeout,
+  AudioOnlyStreamInfo? Function(StreamManifest)? selectAudio,
 }) async {
-  Object? lastError;
-  StackTrace? lastStack;
-
-  // Cap per-client wait so a slow or hanging client quickly yields to the next fallback
   final clientTimeout = timeout > const Duration(seconds: 8)
       ? const Duration(seconds: 8)
       : timeout;
-
-  for (final client in fallbackClients) {
-    try {
-      final manifest = await yt.videos.streams
-          .getManifest(songId, ytClients: [client])
-          .timeout(clientTimeout);
-      if (manifest.audioOnly.isEmpty) {
-        throw VideoUnavailableException('No audio streams for "$songId"');
-      }
-      if (_songClients.length > 200) {
-        _songClients.remove(_songClients.keys.first);
-      }
-      _songClients[songId] = client;
-      return manifest;
-    } catch (e, s) {
-      lastError = e;
-      lastStack = s;
+  final winner = await staggeredLookup(fallbackClients, (client) async {
+    final manifest = await yt.videos.streams
+        .getManifest(songId, ytClients: [client], selectAudio: selectAudio)
+        .timeout(clientTimeout);
+    if (manifest.audioOnly.isEmpty) {
+      throw VideoUnavailableException('No audio streams for "$songId"');
     }
-  }
-
-  Error.throwWithStackTrace(lastError!, lastStack!);
+    return manifest;
+  });
+  // Only this client produced the selected URL. The slower response must
+  // never replace its request headers.
+  if (_songClients.length >= 200) _songClients.remove(_songClients.keys.first);
+  _songClients[songId] = winner.source;
+  return winner.value;
 }
 
 /// Headers googlevideo.com expects for URLs minted by the client that served

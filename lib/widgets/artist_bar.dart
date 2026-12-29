@@ -104,13 +104,13 @@ class _ArtistArtwork extends StatelessWidget {
       width: 52,
       height: 52,
       decoration: BoxDecoration(
-        color: colorScheme.secondaryContainer,
+        color: colorScheme.surfaceContainerHigh,
         shape: BoxShape.circle,
       ),
       child: Icon(
         FluentIcons.person_24_filled,
         size: 26,
-        color: colorScheme.onSecondaryContainer,
+        color: colorScheme.onSurfaceVariant,
       ),
     );
   }

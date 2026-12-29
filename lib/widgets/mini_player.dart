@@ -11,25 +11,11 @@ import 'package:vybe/services/listen_together_service.dart';
 import 'package:vybe/utilities/artwork_color_extractor.dart';
 import 'package:vybe/utilities/player_colors.dart';
 import 'package:vybe/widgets/marquee.dart';
+import 'package:vybe/widgets/player_item.dart';
 import 'package:vybe/widgets/song_artwork.dart';
 import 'package:vybe/widgets/spotify_connect_sheet.dart';
 
-final Stream<FullPlayerState> _fullPlayerStateStream =
-    Rx.combineLatest3(
-          audioHandler.playbackStateStream,
-          audioHandler.queue.distinct(),
-          audioHandler.positionDataStream,
-          (PlaybackState state, List<MediaItem> queue, PositionData pos) =>
-              FullPlayerState(
-                playbackState: state,
-                queue: queue,
-                position: pos,
-              ),
-        )
-        .throttleTime(const Duration(milliseconds: 120), trailing: true)
-        .asBroadcastStream();
-
-class MiniPlayer extends StatelessWidget {
+class MiniPlayer extends StatefulWidget {
   const MiniPlayer({super.key});
 
   static const double playerHeight = 72;
@@ -38,23 +24,52 @@ class MiniPlayer extends StatelessWidget {
   static const double _artworkRadius = 6;
 
   @override
+  State<MiniPlayer> createState() => _MiniPlayerState();
+}
+
+class _MiniPlayerState extends State<MiniPlayer> {
+  late final _items = watchPlayerItem(audioHandler);
+  // Clearing the player detaches its controls. Recreate the combined stream
+  // from current values on each attachment, including after a failed load.
+  late final Stream<FullPlayerState> _fullPlayerStateStream = Rx.defer(
+    () => Rx.combineLatest3(
+      audioHandler.playbackStateStream.startWith(
+        audioHandler.playbackState.value,
+      ),
+      audioHandler.queue.distinct(),
+      audioHandler.positionDataStream.startWith(
+        audioHandler.currentPositionData,
+      ),
+      (PlaybackState state, List<MediaItem> queue, PositionData pos) =>
+          FullPlayerState(playbackState: state, queue: queue, position: pos),
+    ).throttleTime(const Duration(milliseconds: 120), trailing: true),
+    reusable: true,
+  );
+
+  @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOutCubic,
-      child: StreamBuilder<MediaItem?>(
-        stream: audioHandler.mediaItem,
+      child: StreamBuilder<PlayerItem>(
+        stream: _items,
+        initialData: playerItem(audioHandler),
         builder: (context, mediaSnapshot) {
-          final metadata = mediaSnapshot.data;
+          final metadata = mediaSnapshot.data?.item;
           if (metadata == null) return const SizedBox.shrink();
 
           return StreamBuilder<FullPlayerState>(
             stream: _fullPlayerStateStream,
             builder: (context, stateSnapshot) {
-              final state = stateSnapshot.data;
-              if (state == null) return const SizedBox.shrink();
+              final state =
+                  stateSnapshot.data ??
+                  FullPlayerState(
+                    playbackState: audioHandler.playbackState.value,
+                    queue: audioHandler.queue.value,
+                    position: audioHandler.currentPositionData,
+                  );
 
               // Includes autoplay, so a single searched song can still skip
               // ahead to a similar one.
@@ -65,6 +80,7 @@ class MiniPlayer extends StatelessWidget {
                 metadata: metadata,
                 state: state,
                 hasNext: hasNext,
+                pending: mediaSnapshot.data!.pending,
               );
             },
           );
@@ -80,12 +96,14 @@ class _MiniPlayerBody extends StatefulWidget {
     required this.metadata,
     required this.state,
     required this.hasNext,
+    required this.pending,
   });
 
   final ColorScheme colorScheme;
   final MediaItem metadata;
   final FullPlayerState state;
   final bool hasNext;
+  final bool pending;
 
   @override
   State<_MiniPlayerBody> createState() => _MiniPlayerBodyState();
@@ -142,8 +160,15 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody>
     }
   }
 
-  void _navigateToNowPlaying() {
-    Navigator.of(context).push(_createSlideTransition());
+  bool _openingPlayer = false;
+  Future<void> _navigateToNowPlaying() async {
+    if (_openingPlayer) return;
+    _openingPlayer = true;
+    try {
+      await Navigator.of(context).push(_createSlideTransition());
+    } finally {
+      _openingPlayer = false;
+    }
   }
 
   PageRoute<void> _createSlideTransition() {
@@ -205,7 +230,9 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody>
                             : miniPlayerSurface(
                                 _tint ?? colorScheme.surfaceContainerHigh,
                               ),
-                        borderRadius: BorderRadius.circular(MiniPlayer._borderRadius),
+                        borderRadius: BorderRadius.circular(
+                          MiniPlayer._borderRadius,
+                        ),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.35),
@@ -215,12 +242,16 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody>
                         ],
                       ),
                       child: ClipRRect(
-                        borderRadius: BorderRadius.circular(MiniPlayer._borderRadius),
+                        borderRadius: BorderRadius.circular(
+                          MiniPlayer._borderRadius,
+                        ),
                         child: Stack(
                           alignment: Alignment.bottomCenter,
                           children: [
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
                               child: Row(
                                 children: [
                                   _ArtworkWidget(metadata: metadata),
@@ -250,9 +281,11 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody>
                               right: 0,
                               bottom: 0,
                               child: LinearProgressIndicator(
-                                value: progress,
+                                value: widget.pending ? null : progress,
                                 minHeight: 2.5,
-                                backgroundColor: Colors.white.withValues(alpha: 0.2),
+                                backgroundColor: Colors.white.withValues(
+                                  alpha: 0.2,
+                                ),
                                 valueColor: const AlwaysStoppedAnimation<Color>(
                                   Colors.white,
                                 ),
@@ -421,9 +454,7 @@ class _ControlsWidget extends StatelessWidget {
 }
 
 class _SpotifyJamPill extends StatelessWidget {
-  const _SpotifyJamPill({
-    required this.session,
-  });
+  const _SpotifyJamPill({required this.session});
 
   final ListenTogetherSession session;
 

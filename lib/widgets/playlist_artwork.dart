@@ -46,7 +46,11 @@ class PlaylistArtwork extends StatelessWidget {
           height: size,
           width: size,
           fit: BoxFit.cover,
-          gaplessPlayback: true,
+          frameBuilder: (context, child, frame, sync) => frame != null || sync
+              ? child
+              : ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                ),
           errorBuilder: (_, __, ___) => _nullArtwork(),
         ),
       );

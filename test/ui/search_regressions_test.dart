@@ -35,6 +35,84 @@ void main() {
     ),
   );
 
+  for (final completed in [true, false]) {
+    testWidgets('submit reuses live results (completed: $completed)', (
+      tester,
+    ) async {
+      final pending = Completer<List<dynamic>>();
+      final calls = <String>[];
+      await tester.pumpWidget(
+        search(
+          songs: (query) {
+            calls.add(query);
+            return pending.future;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'bach');
+      await tester.pump(const Duration(milliseconds: 350));
+      const row = {'ytid': 'qa-track', 'title': 'Aria', 'artist': 'Piano'};
+      if (completed) {
+        pending.complete([row]);
+        await tester.pump();
+      }
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      if (!completed) pending.complete([row]);
+      await tester.pumpAndSettle();
+      expect(calls, ['bach']);
+      expect(find.text('Aria'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('editing again cancels the retry of an empty submitted query', (
+    tester,
+  ) async {
+    final pending = Completer<List<dynamic>>();
+    final calls = <String>[];
+    await tester.pumpWidget(
+      search(
+        songs: (query) {
+          calls.add(query);
+          return pending.future;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'first');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'second');
+    pending.complete([]);
+    await tester.pump();
+    expect(calls, ['first']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a failed live query can be retried on submit', (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(
+      search(
+        songs: (_) async {
+          if (++calls == 1) throw Exception('temporary failure');
+          return [
+            {'ytid': 'qa-track', 'title': 'Prelude', 'artist': 'Piano'},
+          ];
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'retry');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(find.text('Prelude'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'an older search cannot restore results or close a newly focused keyboard',
     (tester) async {
@@ -249,7 +327,10 @@ void main() {
     expect(songWithoutArt, isNotNull);
     expect(songWithoutArt!['title'], 'Tum Hi Ho');
     expect(songWithoutArt['artist'], 'Arijit Singh, Mithoon');
-    expect(songWithoutArt['image'], 'https://i.ytimg.com/vi/xyz789/mqdefault.jpg');
+    expect(
+      songWithoutArt['image'],
+      'https://i.ytimg.com/vi/xyz789/mqdefault.jpg',
+    );
     expect(songWithoutArt['ytid'], 'xyz789');
 
     final artistEntry = parseStringifiedSongMap(

@@ -3,38 +3,18 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:vybe/extensions/l10n.dart';
 import 'package:vybe/main.dart' show audioHandler;
 import 'package:vybe/services/listen_together_service.dart';
 import 'package:vybe/utilities/flutter_bottom_sheet.dart';
-import 'package:vybe/utilities/flutter_toast.dart';
 import 'package:vybe/widgets/queue_list_view.dart';
+import 'package:vybe/widgets/song_actions_sheet.dart';
 import 'package:vybe/widgets/spotify_connect_sheet.dart';
 
 class SpotifyBottomRow extends StatelessWidget {
   const SpotifyBottomRow({super.key, required this.metadata});
 
   final MediaItem metadata;
-
-  Future<void> _shareSong(BuildContext context) async {
-    final ytid = metadata.extras?['ytid']?.toString();
-    final artist = metadata.artist?.trim() ?? '';
-    final title = metadata.title.trim();
-    final text = ytid != null && ytid.isNotEmpty
-        ? 'Listening to $title ${artist.isNotEmpty ? "by $artist " : ""}on Vybe: https://youtu.be/$ytid'
-        : 'Listening to $title ${artist.isNotEmpty ? "by $artist " : ""}on Vybe';
-
-    try {
-      await SharePlus.instance.share(
-        ShareParams(text: text, subject: '$title - Vybe'),
-      );
-    } catch (_) {
-      if (context.mounted) {
-        showToast(context, context.l10n?.error ?? 'Unable to share');
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -102,7 +82,7 @@ class SpotifyBottomRow extends StatelessWidget {
                   splashFactory: NoSplash.splashFactory,
                   padding: const EdgeInsets.all(8),
                 ),
-                onPressed: () => _shareSong(context),
+                onPressed: () => shareSong(context, metadata),
               ),
               const SizedBox(width: 4),
               IconButton(
@@ -117,10 +97,7 @@ class SpotifyBottomRow extends StatelessWidget {
                   splashFactory: NoSplash.splashFactory,
                   padding: const EdgeInsets.all(8),
                 ),
-                onPressed: () => showCustomBottomSheet(
-                  context,
-                  const QueueWidget(isBottomSheet: true),
-                ),
+                onPressed: () => showQueueSheet(context),
               ),
             ],
           ),

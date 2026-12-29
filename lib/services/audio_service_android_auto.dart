@@ -102,15 +102,12 @@ class AndroidAutoBrowser {
     ...getLikedPlaylistItems(),
   ];
 
-  MediaItem _systemMediaItem(
-    Map<String, dynamic> song,
-    String mediaId, {
-    bool? playable,
-  }) {
+  MediaItem _systemMediaItem(Map<String, dynamic> song, String mediaId) {
     final artist = song['artist']?.toString().trim() ?? '';
     return mapToMediaItem(song).copyWith(
       id: mediaId,
-      playable: playable,
+      // Android unboxes this flag even for the system resume card.
+      playable: true,
       displayTitle: song['title']?.toString(),
       displaySubtitle: artist.isEmpty ? 'Vybe' : artist,
     );
@@ -163,11 +160,7 @@ class AndroidAutoBrowser {
     final normalised = _host.normaliseResumableSong(song);
     if (normalised == null) return null;
 
-    return _systemMediaItem(
-      normalised,
-      _songMediaId(containerId, token),
-      playable: true,
-    );
+    return _systemMediaItem(normalised, _songMediaId(containerId, token));
   }
 
   List<MediaItem> _browsableSongs(Iterable songs, String containerId) {

@@ -16,6 +16,7 @@ import 'package:vybe/services/data_manager.dart';
 import 'package:vybe/services/home_playback_history.dart';
 import 'package:vybe/services/io_service.dart';
 import 'package:vybe/services/listening_stats_service.dart';
+import 'package:vybe/services/playback_recovery.dart';
 import 'package:vybe/services/settings_manager.dart';
 import 'package:vybe/services/update_manager.dart';
 import 'package:vybe/utilities/map_utils.dart';
@@ -34,6 +35,7 @@ typedef RemoteCommandSink = void Function(
 
 class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   VybeAudioHandler({
+    this.resolveStream = fetchSongStreamUrl,
     this.findSimilarSong = getSimilarSong,
     this.findRadioSongs = getRadioSongs,
   }) {
@@ -68,6 +70,8 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _initialize();
   }
 
+  final Future<String?> Function(String, bool) resolveStream;
+
   final Future<Map<String, dynamic>?> Function(
     String, {
     Set<String> excludedYtIds,
@@ -84,6 +88,9 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   AudioPlayer _createPlayer() {
     final androidEqualizer = Platform.isAndroid ? AndroidEqualizer() : null;
     final player = AudioPlayer(
+      // Android can send request headers in Media3 directly. Avoid routing
+      // every audio byte through a Dart loopback server while backgrounded.
+      useProxyForRequestHeaders: !isAndroidPlatform,
       handleInterruptions: isMobilePlatform,
       handleAudioSessionActivation: isMobilePlatform,
       audioPipeline: androidEqualizer == null
@@ -199,6 +206,9 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   bool _completionHandlerLoadStarted = false;
   String? _lastError;
   int _consecutiveErrors = 0;
+  final _recovery = PlaybackRecovery();
+  int? _recoveringRevision;
+  Timer? _bufferWatch;
 
   // Timers and sleep-timer state.
   Timer? _sleepTimer;
@@ -360,6 +370,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   void _setupEventSubscriptions() {
     _fromActive((player) => player.playbackEventStream)
+        .doOnData(_observeSourceError)
         .throttleTime(const Duration(milliseconds: 100))
         .listen(
           (event) {
@@ -397,6 +408,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
     _fromActive((player) => player.playerStateStream).distinct().listen(
       (state) {
+        _watchBuffering(state);
         listeningStatsService.handlePlayerStateForListeningStats(
           state,
           currentSong: currentSong,
@@ -432,6 +444,13 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         .throttleTime(const Duration(milliseconds: 250))
         .listen(
           (position) {
+            final song = currentSong;
+            if (song != null &&
+                _currentLoadingIndex < 0 &&
+                audioPlayer.playing &&
+                audioPlayer.processingState == ProcessingState.ready) {
+              _recovery.remember(song, position);
+            }
             _onCrossfadePositionTick(position);
             if (audioPlayer.playing &&
                 (position - (_lastSavedPosition ?? Duration.zero)).abs() >=
@@ -1035,6 +1054,157 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         error: e,
         stackTrace: stackTrace,
       );
+    }
+  }
+
+  // just_audio 0.10 emits Android SOURCE failures as playback event data.
+  // Intercept before throttling. Publishing idle even once stops the Android
+  // foreground service, including when the player still reports playing=true.
+  void _observeSourceError(PlaybackEvent event) {
+    if (event.errorCode == 0 && event.processingState == ProcessingState.idle) {
+      _beginStreamRecovery();
+    }
+  }
+
+  void _watchBuffering(PlayerState state) {
+    _bufferWatch?.cancel();
+    _bufferWatch = null;
+    if (!isAndroidPlatform ||
+        !state.playing ||
+        state.processingState != ProcessingState.buffering ||
+        _currentLoadingIndex >= 0 ||
+        _mediaSessionStopped)
+      return;
+    final revision = _songTransitionCounter;
+    final player = audioPlayer;
+    final buffered = player.bufferedPosition;
+    _bufferWatch = Timer(const Duration(seconds: 25), () {
+      if (revision != _songTransitionCounter ||
+          !identical(player, audioPlayer) ||
+          !player.playing ||
+          player.processingState != ProcessingState.buffering)
+        return;
+      if (player.bufferedPosition > buffered) {
+        _watchBuffering(player.playerState);
+      } else {
+        _beginStreamRecovery();
+      }
+    });
+  }
+
+  void _beginStreamRecovery() {
+    final player = audioPlayer;
+    final source = player.audioSource;
+    final song = currentSong;
+    if (!isAndroidPlatform ||
+        _mediaSessionStopped ||
+        _currentLoadingIndex >= 0 ||
+        _completionEventPending ||
+        _syncSessionActive ||
+        sleepTimerExpired ||
+        !player.playing ||
+        offlineMode.value ||
+        song == null ||
+        song['isLive'] == true ||
+        source is! UriAudioSource ||
+        !['http', 'https'].contains(source.uri.scheme) ||
+        !_playerSourceMatchesCurrentSong())
+      return;
+    final id = songYtid(song);
+    if (id == null) return;
+    final position = _recovery.resumePosition(song, player.position);
+    _recovery.remember(song, position);
+    _bufferWatch?.cancel();
+    _abortCrossfade();
+    final revision = ++_songTransitionCounter;
+    _recoveringRevision = revision;
+    _currentLoadingTransitionId = revision;
+    _currentLoadingIndex = _currentQueueIndex;
+    _queuePlayWhenReady = true;
+    _lastError = null;
+    _emitLoadingState(queueIndex: _currentQueueIndex);
+    unawaited(_recoverStream(player, song, id, position, revision));
+  }
+
+  Future<void> _recoverStream(
+    AudioPlayer player,
+    Map song,
+    String id,
+    Duration position,
+    int revision,
+  ) async {
+    bool ownsLoad() =>
+        !_isStaleTransition(revision) &&
+        identical(audioPlayer, player) &&
+        identical(currentSong, song);
+    bool canRetry() =>
+        ownsLoad() &&
+        !_mediaSessionStopped &&
+        !_syncSessionActive &&
+        !offlineMode.value &&
+        _queuePlayWhenReady &&
+        player.playing;
+
+    var recovered = false;
+    try {
+      recovered = await _recovery.retry(
+        entry: song,
+        stillCurrent: canRetry,
+        onError: (error, trace) => logger.log(
+          'Playback reconnect failed',
+          error: error.runtimeType,
+          stackTrace: trace,
+        ),
+        reload: () async {
+          await invalidateSongStreamCache(id)
+              .timeout(const Duration(seconds: 5));
+          if (!canRetry()) return false;
+          final fresh = await resolveStream(
+            id,
+            false,
+          ).timeout(_songTransitionTimeout);
+          if (!canRetry() || fresh == null || fresh.isEmpty) return false;
+          // Only a plain URI can get here. Preserve absolute playback time,
+          // the existing queue entry, history count and listening session.
+          final source = await buildAudioSource(
+            song,
+            fresh,
+            false,
+            preloadedSegments: const [],
+          );
+          if (!canRetry() || source is! UriAudioSource) return false;
+          // just_audio preserves play intent, including focus loss and pause.
+          await player
+              .setAudioSource(source, initialPosition: position)
+              .timeout(_songTransitionTimeout);
+          return ownsLoad() && player.processingState != ProcessingState.idle;
+        },
+      );
+    } finally {
+      if (_recoveringRevision == revision) _recoveringRevision = null;
+      if (ownsLoad()) {
+        if (!recovered) {
+          // Never leave an idle decoder looking like it's playing. A manual
+          // Play can retry this exact queue entry after connectivity returns.
+          _restoredEntryId = _queueEntryIds.ensureId(song);
+          _restoredPosition = position;
+          _queuePlayWhenReady = false;
+          try {
+            await player.pause();
+          } catch (error) {
+            logger.log(
+              'Could not pause interrupted stream',
+              error: error.runtimeType,
+            );
+          }
+        }
+        if (ownsLoad()) {
+          _currentLoadingIndex = -1;
+          _currentLoadingTransitionId = -1;
+          _updatePlaybackState(force: true);
+          _watchBuffering(player.playerState);
+        }
+      }
     }
   }
 
@@ -1677,6 +1847,8 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
 
     // Start new transition
+    _bufferWatch?.cancel();
+    _recovery.reset();
     _openMediaSession();
     _songTransitionCounter++;
     final currentTransitionId = _songTransitionCounter;
@@ -1796,7 +1968,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         preloadUrl = null;
       } else {
         // fetchSongStreamUrl handles caching, freshness checks, and validation
-        preloadUrl = await fetchSongStreamUrl(ytid, nextSong['isLive'] ?? false)
+        preloadUrl = await resolveStream(ytid, nextSong['isLive'] ?? false)
             .timeout(
               const Duration(seconds: 8),
               onTimeout: () {
@@ -2132,7 +2304,9 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _openMediaSession();
     _emitSyncEvent('play');
     try {
-      if (audioPlayer.audioSource == null) {
+      if (audioPlayer.audioSource == null ||
+          (audioPlayer.processingState == ProcessingState.idle &&
+              _restoredEntryId != null)) {
         if (_restoredEntryId != null &&
             _restoredEntryId == mediaItem.valueOrNull?.id &&
             _hasCurrentQueueIndex) {
@@ -2177,8 +2351,23 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _autoplayCandidate = null;
     if (_currentLoadingIndex >= 0) {
       _queuePlayWhenReady = false;
-      _emitLoadingState(queueIndex: _currentLoadingIndex);
-      return;
+      if (_recoveringRevision != _currentLoadingTransitionId) {
+        _emitLoadingState(queueIndex: _currentLoadingIndex);
+        return;
+      }
+      // Cancel a pending refresh immediately. A quick Play must not be
+      // swallowed by the old request or allow it to replace a newer source.
+      final entry = currentSong;
+      if (entry != null) {
+        _restoredEntryId = _queueEntryIds.ensureId(entry);
+        _restoredPosition = _recovery.resumePosition(
+          entry,
+          audioPlayer.position,
+        );
+      }
+      _currentLoadingIndex = -1;
+      _currentLoadingTransitionId = -1;
+      _recoveringRevision = null;
     }
     _finishCrossfadeNow();
     try {
@@ -2209,6 +2398,8 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   @override
   Future<void> stop() async {
     _mediaSessionStopped = true;
+    _bufferWatch?.cancel();
+    _recovery.reset();
     _songTransitionCounter++;
     _resetPreloadingState();
     unawaited(_clearPlaybackPosition());
@@ -2282,7 +2473,11 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       listeningStatsService.recordListeningSessionProgress(
         wasPlaying: audioPlayer.playing,
       );
+      final entry = currentSong;
       await audioPlayer.seek(position);
+      if (entry != null && identical(entry, currentSong)) {
+        _recovery.remember(entry, position);
+      }
       unawaited(listeningStatsService.flush());
     } catch (e, stackTrace) {
       logger.log('Error in seek()', error: e, stackTrace: stackTrace);
@@ -2508,7 +2703,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       );
 
       onOnline?.call();
-      final onlineUrl = await fetchSongStreamUrl(
+      final onlineUrl = await resolveStream(
         songData['ytid'],
         songData['isLive'] ?? false,
       );
@@ -2529,7 +2724,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       return _getOfflineSongUrl(song);
     }
 
-    return fetchSongStreamUrl(song['ytid'], song['isLive'] ?? false);
+    return resolveStream(song['ytid'], song['isLive'] ?? false);
   }
 
   Future<String?> _getOfflineSongUrl(Map song) async {
@@ -2623,6 +2818,12 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _restoredEntryId = null;
       _restoredPosition = null;
       _lastSavedPosition = null;
+      if (_hasCurrentQueueIndex) {
+        _recovery.remember(
+          _queueList[_currentQueueIndex],
+          resumePosition ?? Duration.zero,
+        );
+      }
       final resolvedDuration = loadedDuration ?? audioPlayer.duration;
       if (resolvedDuration != null && _playerSourceMatchesCurrentSong()) {
         _updateCurrentMediaItemWithDuration(
@@ -2732,7 +2933,7 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
     if (invalidateCache) await invalidateSongStreamCache(songId);
 
-    final freshUrl = await fetchSongStreamUrl(songId, song['isLive'] ?? false);
+    final freshUrl = await resolveStream(songId, song['isLive'] ?? false);
     if (freshUrl == null || freshUrl.isEmpty) return false;
 
     final freshSource = await buildAudioSource(song, freshUrl, false);
@@ -2775,7 +2976,10 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }) async {
     try {
       if (playlist != null && playlist['list'] != null) {
-        final songs = List<Map>.from(playlist['list']);
+        final songs = [
+          for (final song in (playlist['list'] as List).whereType<Map>())
+            {...song, 'queueSourceTitle':playlist['title']},
+        ];
         await addPlaylistToQueue(
           songs,
           replace: true,
@@ -3693,6 +3897,8 @@ class VybeAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
 
     _songTransitionCounter++;
+    _bufferWatch?.cancel();
+    _recovery.reset();
     _lastError = null;
     _lastSavedPosition = null;
     _currentQueueIndex = target.index;
