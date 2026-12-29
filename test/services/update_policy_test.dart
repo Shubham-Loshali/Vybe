@@ -6,14 +6,14 @@ import 'package:vybe/constants/version.dart';
 import 'package:vybe/services/update_manager.dart';
 
 void main() {
-  test('rollout blocks older versions without disabling 10.6.10 or future builds', () {
+  test('rollout blocks older versions without disabling 10.6.11 or future builds', () {
     final policy = jsonDecode(
       File('workers/update-policy/check.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final fallbackPolicy = jsonDecode(File('check.json').readAsStringSync());
     expect(fallbackPolicy, policy);
     final target = policy['version'] as String;
-    expect(target, '10.6.10');
+    expect(target, '10.6.11');
     // A local QA build can be newer than the last published update.
     expect(isLatestVersionHigher(appVersion, target), isFalse);
     expect(policy['force_shutdown'], isFalse);
@@ -25,14 +25,15 @@ void main() {
       'v10.6.7+214',
       'v10.6.8+218',
       'v10.6.9+219',
+      'v10.6.10+220',
     ]) {
       expect(isLatestVersionHigher(build, target), isTrue, reason: build);
     }
+    expect(isLatestVersionHigher('10.6.12', target), isFalse);
+    expect(isLatestVersionHigher('v10.6.11+221', target), isFalse);
     expect(isLatestVersionHigher('10.6.11', target), isFalse);
-    expect(isLatestVersionHigher('v10.6.10+220', target), isFalse);
-    expect(isLatestVersionHigher('10.6.10', target), isFalse);
     expect(policy['minimum_version'], target);
-    for (var patch = 0; patch <= 9; patch++) {
+    for (var patch = 0; patch <= 10; patch++) {
       final older = '10.6.$patch';
       expect(policy['blocked_versions'], contains(older));
       expect(isLatestVersionHigher(older, target), isTrue);

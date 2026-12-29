@@ -1,6 +1,6 @@
-# Android 10.6.10 rollout
+# Android 10.6.11 rollout
 
-Build 220 preserves both Android package identities.
+Build 221 preserves both Android package identities.
 
 | Asset | Package | Signing certificate SHA-256 |
 | --- | --- | --- |
@@ -10,12 +10,12 @@ Build 220 preserves both Android package identities.
 Both APKs are universal. Preserve the installed package and signing identity.
 The original package uses url and arm64url. Companion builds use companion_url.
 The Worker streams Vybe-companion.apk as Vybe.apk through
-/download/v10.6.10/companion/Vybe.apk.
+/download/v10.6.11/companion/Vybe.apk.
 
 ## Publishing
 
 Update pubspec.yaml and lib/constants/version.dart together. Increase the
-Android build number beyond 220. The release workflow runs manually or on
+Android build number beyond 221. The release workflow runs manually or on
 main commits containing `Update: v`. It verifies package names and signing
 certificates before publishing both assets together under a v-prefixed tag.
 Keep signing keys, settings and passwords out of source control. The workflow
